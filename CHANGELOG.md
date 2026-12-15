@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - MIT license.
+- Auto-detect rides: an optional accessibility service (inDrive window only, only
+  while the overlay is running) reads pickup/drop-off addresses from a ride-offer
+  screen and automatically calculates rider -> pickup, pickup -> drop-off and total
+  in the overlay. Addresses are never logged or stored.
 
 ### Fixed
 

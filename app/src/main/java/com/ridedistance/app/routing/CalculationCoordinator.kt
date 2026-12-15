@@ -26,9 +26,21 @@ object CalculationCoordinator {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = AtomicBoolean(false)
 
+    // Newest-wins queue of one: a calculate() that arrives while another
+    // calculation is running (e.g. auto-detect found a new ride while a
+    // manual calculation is in flight) is not dropped — it re-runs with
+    // the then-current session as soon as the running one finishes. The
+    // generation guard already discards the older result.
+    private val pending = AtomicBoolean(false)
+    @Volatile private var pendingContext: Context? = null
+
     /** Fire-and-forget entry point used by both Compose UI and the overlay service. */
     fun calculate(context: Context) {
-        if (!running.compareAndSet(false, true)) return
+        if (!running.compareAndSet(false, true)) {
+            pendingContext = context.applicationContext
+            pending.set(true)
+            return
+        }
         // Snapshot the inputs and their generation together, before going
         // async: if the rider edits pickup/drop-off/demo (or clears the
         // ride) while this runs, the generation moves on and the result or
@@ -50,6 +62,9 @@ object CalculationCoordinator {
                 // cannot have its flag cleared by this one.
                 RideSessionRepository.setCalculatingIfGeneration(generation, false)
                 running.set(false)
+                if (pending.compareAndSet(true, false)) {
+                    pendingContext?.let { calculate(it) }
+                }
             }
         }
     }

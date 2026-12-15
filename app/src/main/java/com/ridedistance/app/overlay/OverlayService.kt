@@ -106,6 +106,21 @@ class OverlayService : Service() {
         foregroundStarted = true
         OverlayStatusRepository.setRunning(true)
         addOverlayView()
+        // Auto-detect found a ride: pop the panel open so the rider sees
+        // the distances without tapping the bubble.
+        serviceScope.launch {
+            var first = true
+            OverlayStatusRepository.expandRequests.collect {
+                if (first) {
+                    // StateFlow replays the current counter on collect;
+                    // that is not a new request.
+                    first = false
+                } else {
+                    expanded.value = true
+                    refreshOverlayLayout()
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

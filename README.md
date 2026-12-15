@@ -20,6 +20,12 @@ authorize a one-shot screen capture, recognises text on-device with ML Kit, and 
   briefly hidden so it cannot cover inDrive text, and the projection is released as soon as
   the bitmap is captured.
 - On-device OCR with the bundled Google ML Kit Latin model (works offline).
+- Auto-detect (optional accessibility service): while the overlay is running, a ride
+  offer opening in inDrive is read automatically — pickup distance, ride distance and
+  total appear in the overlay with no tapping. It reads only the inDrive window,
+  addresses are never logged or stored, and it never interacts with inDrive buttons.
+  Enable it from the home screen card (Settings > Accessibility > Installed apps >
+  RideDistance auto-detect).
 - OCR label review screen; if pickup/drop-off cannot be detected you get
   “Location not detected. Please select manually.”
 - Manual OpenStreetMap selection and Nominatim search; manual calculation always works.

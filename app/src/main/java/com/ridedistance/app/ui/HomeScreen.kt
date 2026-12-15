@@ -30,7 +30,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,9 +46,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.ridedistance.app.autodetect.RideAutoDetectService
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
 import com.ridedistance.app.utils.FormatUtils
@@ -67,8 +74,25 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
     }.collectAsStateWithLifecycle(initialValue = com.ridedistance.app.data.model.DistanceFormat.KM)
 
     var showMiuiTips by remember { mutableStateOf(false) }
+    var autoDetectEnabled by remember {
+        mutableStateOf(RideAutoDetectService.isEnabled(context))
+    }
 
     LaunchedEffect(Unit) { viewModel.refreshPermissions(context) }
+
+    // The rider enables auto-detect in Android Settings and comes back;
+    // refresh the card state on every resume so it never lies.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                autoDetectEnabled = RideAutoDetectService.isEnabled(context)
+                viewModel.refreshPermissions(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Scaffold(
         topBar = {
@@ -200,6 +224,58 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                             Text("Grant display-over-other-apps permission")
                         }
                     }
+                }
+            }
+
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardBackground),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Auto-detect rides", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "When a ride offer opens in inDrive, RideDistance reads the " +
+                            "pickup and drop-off and shows pickup distance, ride " +
+                            "distance and total automatically — no tapping Capture. " +
+                            "Works only while the overlay is running; addresses are " +
+                            "never stored.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedText
+                    )
+                    StatusRow(
+                        label = "Auto-detect",
+                        granted = autoDetectEnabled,
+                        readyText = "Enabled",
+                        neededText = "Not enabled"
+                    )
+                    Button(
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                )
+                            } catch (_: Exception) {
+                                actions.toast("Open Settings > Accessibility > Installed apps > RideDistance auto-detect")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(
+                            if (autoDetectEnabled) "Open accessibility settings"
+                            else "Enable auto-detect"
+                        )
+                    }
+                    Text(
+                        "In Settings: Accessibility > Installed apps > " +
+                            "RideDistance auto-detect > turn ON. Then start the " +
+                            "overlay and open inDrive.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedText
+                    )
                 }
             }
 

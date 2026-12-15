@@ -9,4 +9,6 @@
     <string name="overlay_notification_text">Floating distance calculator is running. Tap to open.</string>
     <string name="capture_notification_title">Screen capture permission needed</string>
     <string name="capture_notification_text">Tap to authorize a one-time screen capture.</string>
+    <string name="autodetect_service_label">RideDistance auto-detect</string>
+    <string name="autodetect_service_description">Reads the pickup and drop-off addresses on the inDrive ride screen, only while the RideDistance overlay is running, so distances can be calculated automatically. Addresses are used on this device to calculate the route and are never stored or shared. It never taps or interacts with inDrive.</string>
 </resources>

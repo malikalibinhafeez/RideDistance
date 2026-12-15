@@ -91,145 +91,182 @@ object OCRManager {
         // If this coroutine is cancelled, await() throws but the listener
         // above still runs when ML Kit finishes, so cleanup stays safe.
         val recognized = task.await()
-        run {
-            // Reading order top-to-bottom (then left-to-right), not ML Kit
-            // block order, so "next line" heuristics see the visual layout.
-            // No distinct(): a repeated line can be a real second address,
-            // and candidate de-duplication happens later by normalized text.
-            val lines = recognized.textBlocks
-                .flatMap { block -> block.lines }
-                .sortedWith(
-                    compareBy(
-                        { it.boundingBox?.top ?: Int.MAX_VALUE },
-                        { it.boundingBox?.left ?: Int.MAX_VALUE }
-                    )
+        // Reading order top-to-bottom (then left-to-right), not ML Kit
+        // block order, so "next line" heuristics see the visual layout.
+        // No distinct(): a repeated line can be a real second address,
+        // and candidate de-duplication happens later by normalized text.
+        val lines = recognized.textBlocks
+            .flatMap { block -> block.lines }
+            .sortedWith(
+                compareBy(
+                    { it.boundingBox?.top ?: Int.MAX_VALUE },
+                    { it.boundingBox?.left ?: Int.MAX_VALUE }
                 )
-                .map { it.text.replace('\u00A0', ' ').trim() }
-                .filter { it.isNotEmpty() }
+            )
+            .map { it.text.replace('\u00A0', ' ').trim() }
+            .filter { it.isNotEmpty() }
+        parseLines(lines)
+    }
 
-            val taggedPickup = mutableListOf<ScoredCandidate>()
-            val taggedDropoff = mutableListOf<ScoredCandidate>()
-            val generic = mutableListOf<ScoredCandidate>()
+    /**
+     * Pure text parser shared by OCR capture and accessibility
+     * auto-detect: given visible lines in reading order, guess the
+     * pickup / drop-off addresses. Labelled pairs ("Pickup: ...",
+     * "From ... to ...", arrow lines) are preferred; when no labels
+     * exist, the first two place-like lines in reading order are the
+     * fallback guess and [OcrResult.labelledPair] is false so callers
+     * that act without user confirmation can demand extra evidence
+     * (e.g. a fare on screen) before trusting the pair.
+     */
+    fun parseLines(rawLines: List<String>): OcrResult {
+        val lines = rawLines
+            .map { it.replace('\u00A0', ' ').trim() }
+            .filter { it.isNotEmpty() }
 
-            lines.forEachIndexed { index, line ->
-                // "From Liberty Market to DHA Phase 5" on one line. Handle this
-                // explicitly instead of relaxing the short "to" label rule.
-                val inlinePair = inlineRouteRegex.find(line)
-                if (inlinePair != null) {
-                    val fromValue = stripConnector(inlinePair.groupValues[1].trim().trim(':', '-', '=', ','))
-                    val toValue = stripConnector(inlinePair.groupValues[2].trim().trim(':', '-', '=', ','))
-                    if (isMeaningfulValue(fromValue)) {
-                        taggedPickup.add(ScoredCandidate(fromValue, score(fromValue)))
-                    }
-                    if (isMeaningfulValue(toValue)) {
-                        taggedDropoff.add(ScoredCandidate(toValue, score(toValue)))
-                    }
+        val taggedPickup = mutableListOf<ScoredCandidate>()
+        val taggedDropoff = mutableListOf<ScoredCandidate>()
+        val generic = mutableListOf<ScoredCandidate>()
+
+        lines.forEachIndexed { index, line ->
+            // "From Liberty Market to DHA Phase 5" on one line. Handle this
+            // explicitly instead of relaxing the short "to" label rule.
+            val inlinePair = inlineRouteRegex.find(line)
+            if (inlinePair != null) {
+                val fromValue = stripConnector(inlinePair.groupValues[1].trim().trim(':', '-', '=', ','))
+                val toValue = stripConnector(inlinePair.groupValues[2].trim().trim(':', '-', '=', ','))
+                if (isMeaningfulValue(fromValue)) {
+                    taggedPickup.add(ScoredCandidate(fromValue, score(fromValue)))
+                }
+                if (isMeaningfulValue(toValue)) {
+                    taggedDropoff.add(ScoredCandidate(toValue, score(toValue)))
+                }
+                return@forEachIndexed
+            }
+
+            // Arrow-only route line: "Liberty Market -> DHA Phase 5".
+            // Both sides must look like places (not a bare label such
+            // as "Pickup -> ...", which the label path below handles,
+            // and not fare/ETA text) before splitting on the arrow.
+            val arrowPair = arrowRouteRegex.find(line)
+            if (arrowPair != null) {
+                val left = stripConnector(
+                    arrowPair.groupValues[1].trim().trim(':', '-', '=', ',')
+                )
+                val right = stripConnector(
+                    arrowPair.groupValues[2].trim().trim(':', '-', '=', ',')
+                )
+                if (isMeaningfulValue(left) && isMeaningfulValue(right) &&
+                    !right.contains("->") && !right.contains('→') &&
+                    score(left) + score(right) >= 3
+                ) {
+                    taggedPickup.add(ScoredCandidate(left, score(left)))
+                    taggedDropoff.add(ScoredCandidate(right, score(right)))
                     return@forEachIndexed
                 }
-
-                // Arrow-only route line: "Liberty Market -> DHA Phase 5".
-                // Both sides must look like places (not a bare label such
-                // as "Pickup -> ...", which the label path below handles,
-                // and not fare/ETA text) before splitting on the arrow.
-                val arrowPair = arrowRouteRegex.find(line)
-                if (arrowPair != null) {
-                    val left = stripConnector(
-                        arrowPair.groupValues[1].trim().trim(':', '-', '=', ',')
-                    )
-                    val right = stripConnector(
-                        arrowPair.groupValues[2].trim().trim(':', '-', '=', ',')
-                    )
-                    if (isMeaningfulValue(left) && isMeaningfulValue(right) &&
-                        !right.contains("->") && !right.contains('→') &&
-                        score(left) + score(right) >= 3
-                    ) {
-                        taggedPickup.add(ScoredCandidate(left, score(left)))
-                        taggedDropoff.add(ScoredCandidate(right, score(right)))
-                        return@forEachIndexed
-                    }
-                    // Not a plausible route line: fall through to labels.
-                }
-
-                val lower = line.lowercase(Locale.US)
-                val pickupMatch = findLabel(lower, pickupLabels)
-                val dropoffMatch = findLabel(lower, dropoffLabels)
-
-                val pickupValue = if (pickupMatch != null) {
-                    valueAfterLabel(line, pickupMatch, dropoffMatch, lines, index)
-                } else {
-                    null
-                }
-                val dropoffValue = if (dropoffMatch != null) {
-                    valueAfterLabel(line, dropoffMatch, pickupMatch, lines, index)
-                } else {
-                    null
-                }
-
-                if (pickupValue != null) {
-                    taggedPickup.add(ScoredCandidate(pickupValue, score(pickupValue)))
-                }
-                if (dropoffValue != null) {
-                    taggedDropoff.add(ScoredCandidate(dropoffValue, score(dropoffValue)))
-                }
-                if (pickupMatch == null && dropoffMatch == null) {
-                    val candidateScore = score(line)
-                    if (candidateScore >= 2 && line.length >= 5 && !isFareOrEtaLike(line)) {
-                        generic.add(ScoredCandidate(line, candidateScore))
-                    }
-                }
+                // Not a plausible route line: fall through to labels.
             }
 
-            val allCandidates = (taggedPickup + taggedDropoff + generic)
-                .filter { it.text.length in 5..160 }
-                .distinctBy { normalize(it.text) }
-                .sortedByDescending { it.score }
-                .take(10)
-                .map { it.text }
+            val lower = line.lowercase(Locale.US)
+            val pickupMatch = findLabel(lower, pickupLabels)
+            val dropoffMatch = findLabel(lower, dropoffLabels)
 
-            // The same text must never be both pickup and drop-off: pick
-            // the highest-scoring pair whose normalized texts differ, so
-            // the chosen pickup is excluded from drop-off candidates and
-            // vice versa (whichever side has the better alternative wins).
-            val sortedPickup = taggedPickup.sortedByDescending { it.score }
-            val sortedDropoff = taggedDropoff.sortedByDescending { it.score }
-            var bestPickup: String? = null
-            var bestDropoff: String? = null
-            var bestPairScore = Int.MIN_VALUE
-            for (pickup in sortedPickup) {
-                for (dropoff in sortedDropoff) {
-                    if (normalize(pickup.text) == normalize(dropoff.text)) continue
-                    val pairScore = pickup.score + dropoff.score
-                    if (pairScore > bestPairScore) {
-                        bestPairScore = pairScore
-                        bestPickup = pickup.text
-                        bestDropoff = dropoff.text
-                    }
-                }
+            val pickupValue = if (pickupMatch != null) {
+                valueAfterLabel(line, pickupMatch, dropoffMatch, lines, index)
+            } else {
+                null
             }
-            if (bestPickup == null && bestDropoff == null) {
-                // No differing pair exists (one side empty, or both sides
-                // only contain the same text): keep at most one side.
-                bestPickup = sortedPickup.firstOrNull()?.text
-                if (bestPickup == null) {
-                    bestDropoff = sortedDropoff.firstOrNull()?.text
-                }
-            }
-            val note = when {
-                bestPickup == null && bestDropoff == null ->
-                    "Location not detected. Please select manually."
-                bestPickup == null -> "Pickup not detected. Confirm the text below or select manually."
-                bestDropoff == null -> "Drop-off not detected. Confirm the text below or select manually."
-                else -> "Check the detected addresses before calculating."
+            val dropoffValue = if (dropoffMatch != null) {
+                valueAfterLabel(line, dropoffMatch, pickupMatch, lines, index)
+            } else {
+                null
             }
 
-            OcrResult(
-                allText = lines.take(60),
-                candidates = allCandidates,
-                pickupGuess = bestPickup,
-                dropoffGuess = bestDropoff,
-                confidenceNote = note
-            )
+            if (pickupValue != null) {
+                taggedPickup.add(ScoredCandidate(pickupValue, score(pickupValue)))
+            }
+            if (dropoffValue != null) {
+                taggedDropoff.add(ScoredCandidate(dropoffValue, score(dropoffValue)))
+            }
+            if (pickupMatch == null && dropoffMatch == null) {
+                val candidateScore = score(line)
+                if (candidateScore >= 2 && line.length >= 5 && !isFareOrEtaLike(line)) {
+                    generic.add(ScoredCandidate(line, candidateScore, index))
+                }
+            }
         }
+
+        val allCandidates = (taggedPickup + taggedDropoff + generic)
+            .filter { it.text.length in 5..160 }
+            .distinctBy { normalize(it.text) }
+            .sortedByDescending { it.score }
+            .take(10)
+            .map { it.text }
+
+        // The same text must never be both pickup and drop-off: pick
+        // the highest-scoring pair whose normalized texts differ, so
+        // the chosen pickup is excluded from drop-off candidates and
+        // vice versa (whichever side has the better alternative wins).
+        val sortedPickup = taggedPickup.sortedByDescending { it.score }
+        val sortedDropoff = taggedDropoff.sortedByDescending { it.score }
+        var bestPickup: String? = null
+        var bestDropoff: String? = null
+        var bestPairScore = Int.MIN_VALUE
+        for (pickup in sortedPickup) {
+            for (dropoff in sortedDropoff) {
+                if (normalize(pickup.text) == normalize(dropoff.text)) continue
+                val pairScore = pickup.score + dropoff.score
+                if (pairScore > bestPairScore) {
+                    bestPairScore = pairScore
+                    bestPickup = pickup.text
+                    bestDropoff = dropoff.text
+                }
+            }
+        }
+        var labelledPair = bestPickup != null && bestDropoff != null
+        if (bestPickup == null && bestDropoff == null) {
+            // No differing labelled pair exists (one side empty, or both
+            // sides only contain the same text): keep at most one side.
+            bestPickup = sortedPickup.firstOrNull()?.text
+            if (bestPickup == null) {
+                bestDropoff = sortedDropoff.firstOrNull()?.text
+            }
+        }
+        if (bestPickup == null || bestDropoff == null) {
+            // Unlabelled fallback (ride screens often show two bare
+            // addresses with icons instead of "Pickup:"/"Drop-off:"
+            // labels): the first two distinct place-like lines in
+            // reading order are pickup then drop-off. Only fills a
+            // completely missing pair — a single labelled side is kept
+            // as-is rather than guessing its partner. labelledPair
+            // stays false so auto-detect can require extra evidence.
+            if (bestPickup == null && bestDropoff == null) {
+                val ordered = generic
+                    .filter { it.text.length in 5..160 }
+                    .distinctBy { normalize(it.text) }
+                    .sortedBy { it.order }
+                if (ordered.size >= 2) {
+                    bestPickup = ordered[0].text
+                    bestDropoff = ordered[1].text
+                }
+            }
+        }
+        if (bestPickup == null || bestDropoff == null) labelledPair = false
+        val note = when {
+            bestPickup == null && bestDropoff == null ->
+                "Location not detected. Please select manually."
+            bestPickup == null -> "Pickup not detected. Confirm the text below or select manually."
+            bestDropoff == null -> "Drop-off not detected. Confirm the text below or select manually."
+            else -> "Check the detected addresses before calculating."
+        }
+
+        return OcrResult(
+            allText = lines.take(60),
+            candidates = allCandidates,
+            pickupGuess = bestPickup,
+            dropoffGuess = bestDropoff,
+            confidenceNote = note,
+            labelledPair = labelledPair
+        )
     }
 
     private fun valueAfterLabel(
@@ -347,6 +384,6 @@ object OCRManager {
 
     private fun normalize(text: String) = text.lowercase(Locale.US).replace(Regex("\\s+"), " ").trim()
 
-    private data class ScoredCandidate(val text: String, val score: Int)
+    private data class ScoredCandidate(val text: String, val score: Int, val order: Int = 0)
     private data class LabelMatch(val label: String, val start: Int, val end: Int)
 }

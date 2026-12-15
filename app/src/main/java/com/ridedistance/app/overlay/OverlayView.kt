@@ -194,9 +194,16 @@ fun OverlayUi(
                 AddressLine("Pickup", session.pickup?.displayName)
                 AddressLine("Drop-off", session.dropoff?.displayName)
 
-                DistanceRow("Pickup Distance", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
-                DistanceRow("Drop-off Distance", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))
-                DistanceRow("Total Distance", FormatUtils.formatDistance(session.totalDistanceMeters, format), highlight = true)
+                DistanceRow("Pickup (from you)", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
+                DistanceRow("Ride (pickup to drop-off)", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))
+                DistanceRow("Total", FormatUtils.formatDistance(session.totalDistanceMeters, format), highlight = true)
+
+                if (session.isCalculating) {
+                    Text("Calculating…", color = MutedText, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+                session.message?.let { messageText ->
+                    Text(messageText, color = MutedText, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
+                }
 
                 session.error?.let { errorText ->
                     Text(errorText, color = DangerRed, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))

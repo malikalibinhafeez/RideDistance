@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-detect reads ONLY the inDrive window's text (packageNames
+     below), only while the floating overlay is running, to find the
+     pickup/drop-off addresses on a ride-offer screen and calculate
+     distances automatically. It never taps or interacts with inDrive. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/autodetect_service_description"
+    android:notificationTimeout="300"
+    android:packageNames="sinet.startup.inDriver"
+    android:settingsActivity="com.ridedistance.app.MainActivity" />

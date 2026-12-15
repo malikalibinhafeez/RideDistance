@@ -33,7 +33,9 @@ data class OcrResult(
     val candidates: List<String>,
     val pickupGuess: String?,
     val dropoffGuess: String?,
-    val confidenceNote: String?
+    val confidenceNote: String?,
+    /** True when both guesses came from explicit pickup/drop-off labels. */
+    val labelledPair: Boolean = false
 )
 
 enum class DistanceFormat { KM, METERS }

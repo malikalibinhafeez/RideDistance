@@ -27,7 +27,9 @@ private interface NominatimApi {
         @Query("countrycodes") countryCodes: String,
         @Query("addressdetails") addressDetails: Int,
         @Query("accept-language") language: String,
-        @Query("dedupe") dedupe: Int
+        @Query("dedupe") dedupe: Int,
+        @Query("viewbox") viewBox: String? = null,
+        @Query("bounded") bounded: Int = 0
     ): List<NominatimPlace>
 
     @GET("reverse")
@@ -81,12 +83,30 @@ object GeocodingManager {
         lastRequestStartedAtMs = System.nanoTime() / 1_000_000L
     }
 
-    suspend fun search(query: String, limit: Int = 5): List<Place> = withContext(Dispatchers.IO) {
+    /**
+     * [near] optionally biases results toward the rider (Nominatim
+     * viewbox, unbounded): "Liberty Market" should resolve to the one in
+     * the rider's city, not another city's. Used by auto-detect, which
+     * takes the first result without asking.
+     */
+    suspend fun search(query: String, limit: Int = 5, near: Coordinate? = null): List<Place> =
+        withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.length < 3) return@withContext emptyList()
         val cappedLimit = limit.coerceIn(1, 10)
         val base = SettingsRepository.getGeocodingBaseUrl()
-        val cacheKey = base + "|" + cappedLimit + "|" +
+        val viewBox = near?.let { center ->
+            // ~55 km box around the rider; bounded=0 keeps it a bias,
+            // not a hard filter, so a drop-off in the next city still
+            // resolves.
+            val d = 0.5
+            String.format(
+                Locale.US, "%.5f,%.5f,%.5f,%.5f",
+                center.longitude - d, center.latitude + d,
+                center.longitude + d, center.latitude - d
+            )
+        }
+        val cacheKey = base + "|" + cappedLimit + "|" + (viewBox ?: "") + "|" +
             clean.lowercase(Locale.US).replace(Regex("\\s+"), " ")
         rateLimit.withLock {
             searchCache[cacheKey]?.let { return@withLock it }
@@ -99,7 +119,8 @@ object GeocodingManager {
                     countryCodes = "pk",
                     addressDetails = 0,
                     language = "en",
-                    dedupe = 1
+                    dedupe = 1,
+                    viewBox = viewBox
                 )
             } catch (e: HttpException) {
                 throw GeocodingException(httpErrorMessage(e))
