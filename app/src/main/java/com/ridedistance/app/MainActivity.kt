@@ -238,9 +238,12 @@ private fun MainScreen(
     val route by routeRequest.collectAsStateWithLifecycle()
 
     LaunchedEffect(route) {
-        if (!route.isNullOrBlank()) {
-            if (route in setOf("home", "settings", "map")) {
-                navController.navigate(route)
+        // Local copy: `route` is a delegated property, so Kotlin cannot
+        // smart-cast it to String for navigate().
+        val target = route
+        if (!target.isNullOrBlank()) {
+            if (target in setOf("home", "settings", "map")) {
+                navController.navigate(target)
             }
             onRouteConsumed()
         }
