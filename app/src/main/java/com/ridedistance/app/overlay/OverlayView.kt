@@ -87,6 +87,16 @@ class OverlayViewHost(context: Context) : FrameLayout(context) {
     private val composeView = ComposeView(context)
 
     init {
+        // Owners must be set on this root host view, not only on the
+        // ComposeView: ComposeView.onAttachedToWindow resolves the
+        // ViewTreeLifecycleOwner from its parent chain, and with the tags
+        // only on the ComposeView itself the lookup fails with
+        // "ViewTreeLifecycleOwner not found" the moment WindowManager
+        // attaches the overlay (crash seen on Redmi 10C / MIUI, bubble
+        // never appears). Set them on both to be safe.
+        setViewTreeLifecycleOwner(lifecycleOwner)
+        setViewTreeViewModelStoreOwner(viewModelStoreOwner)
+        setViewTreeSavedStateRegistryOwner(savedStateOwner)
         composeView.setViewTreeLifecycleOwner(lifecycleOwner)
         composeView.setViewTreeViewModelStoreOwner(viewModelStoreOwner)
         composeView.setViewTreeSavedStateRegistryOwner(savedStateOwner)
@@ -101,7 +111,12 @@ class OverlayViewHost(context: Context) : FrameLayout(context) {
         composeView.setContent(content)
     }
 
+    private var destroyed = false
+
     fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        composeView.disposeComposition()
         lifecycleOwner.handle(Lifecycle.Event.ON_PAUSE)
         lifecycleOwner.handle(Lifecycle.Event.ON_STOP)
         lifecycleOwner.handle(Lifecycle.Event.ON_DESTROY)
