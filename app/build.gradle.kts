@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -40,7 +41,7 @@ android {
             val debugKeystore = rootProject.file("ci/debug.p12")
             if (!debugKeystore.exists()) {
                 val encoded = rootProject.file("ci/debug.p12.b64").readText()
-                debugKeystore.writeBytes(java.util.Base64.getMimeDecoder().decode(encoded))
+                debugKeystore.writeBytes(Base64.getMimeDecoder().decode(encoded))
             }
             storeFile = debugKeystore
             storePassword = "android"
