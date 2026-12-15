@@ -118,7 +118,7 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                     Text(
                         gpsMessage ?: "GPS is requested only when you calculate or tap Refresh.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (gpsMessage != null) MutedText else MutedText
+                        color = MutedText
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { viewModel.refreshGps(context) }) { Text("Refresh GPS") }

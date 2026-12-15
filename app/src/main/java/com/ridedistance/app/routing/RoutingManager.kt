@@ -14,6 +14,7 @@ import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 private interface OsrmApi {
     @GET("route/v1/driving/{coords}")
@@ -47,7 +48,7 @@ data class OsrmGeometry(
  * the same `route(from, to)` contract.
  */
 object RoutingManager {
-    private val cache = mutableMapOf<String, OsrmApi>()
+    private val cache = ConcurrentHashMap<String, OsrmApi>()
 
     private suspend fun api(): OsrmApi = withContext(Dispatchers.IO) {
         val base = SettingsRepository.getRoutingBaseUrl()
@@ -64,6 +65,9 @@ object RoutingManager {
     suspend fun route(from: Coordinate, to: Coordinate): RouteResult = withContext(Dispatchers.IO) {
         validate(from)
         validate(to)
+        if (from.latitude == to.latitude && from.longitude == to.longitude) {
+            return@withContext RouteResult(distanceMeters = 0.0, points = listOf(from))
+        }
 
         val coords = String.format(
             Locale.US, "%.6f,%.6f;%.6f,%.6f",
@@ -75,7 +79,9 @@ object RoutingManager {
                 response.message?.takeIf { it.isNotBlank() } ?: ErrorMessages.NO_ROUTE
             )
         val meters = route.distance ?: throw RoutingException(ErrorMessages.NO_ROUTE)
-        if (meters <= 0.0 || meters.isNaN()) throw RoutingException(ErrorMessages.INVALID_COORDINATES)
+        if (meters < 0.0 || meters.isNaN() || meters.isInfinite()) {
+            throw RoutingException(ErrorMessages.INVALID_COORDINATES)
+        }
 
         val points = route.geometry?.coordinates?.mapNotNull { pair ->
             if (pair.size >= 2) Coordinate(pair[1], pair[0]) else null
@@ -84,8 +90,10 @@ object RoutingManager {
         RouteResult(distanceMeters = meters, points = points)
     }
 
-    private fun validate(point: Coordinate) {
-        if (point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0) {
+    internal fun validate(point: Coordinate) {
+        if (point.latitude.isNaN() || point.longitude.isNaN() ||
+            point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0
+        ) {
             throw RoutingException(ErrorMessages.INVALID_COORDINATES)
         }
     }

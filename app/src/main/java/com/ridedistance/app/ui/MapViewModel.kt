@@ -12,7 +12,9 @@ import com.ridedistance.app.location.LocationResult
 import com.ridedistance.app.maps.GeocodingManager
 import com.ridedistance.app.routing.CalculationCoordinator
 import com.ridedistance.app.utils.ErrorMessages
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,23 +33,32 @@ data class MapUiState(
 class MapViewModel : ViewModel() {
     private val _ui = MutableStateFlow(MapUiState())
     val ui: StateFlow<MapUiState> = _ui.asStateFlow()
+    private var searchJob: Job? = null
 
     fun setTarget(target: MapTarget) {
-        _ui.value = _ui.value.copy(target = target, results = emptyList(), searchMessage = null)
+        searchJob?.cancel()
+        _ui.value = _ui.value.copy(target = target, results = emptyList(), isSearching = false, searchMessage = null)
     }
 
     fun setQuery(query: String) {
-        _ui.value = _ui.value.copy(query = query)
+        if (query.trim().length < 3) {
+            searchJob?.cancel()
+            _ui.value = _ui.value.copy(query = query, results = emptyList(), isSearching = false, searchMessage = null)
+        } else {
+            _ui.value = _ui.value.copy(query = query)
+        }
     }
 
     fun search() {
         val query = _ui.value.query.trim()
         if (query.length < 3) {
-            _ui.value = _ui.value.copy(searchMessage = "Type at least 3 characters.", results = emptyList())
+            searchJob?.cancel()
+            _ui.value = _ui.value.copy(isSearching = false, searchMessage = "Type at least 3 characters.", results = emptyList())
             return
         }
+        searchJob?.cancel()
         _ui.value = _ui.value.copy(isSearching = true, searchMessage = null)
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             try {
                 val results = withContext(Dispatchers.IO) { GeocodingManager.search(query) }
                 _ui.value = _ui.value.copy(
@@ -55,6 +66,8 @@ class MapViewModel : ViewModel() {
                     results = results,
                     searchMessage = if (results.isEmpty()) "No matches. Try a landmark, road or society name." else null
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.value = _ui.value.copy(
                     isSearching = false,
@@ -66,9 +79,10 @@ class MapViewModel : ViewModel() {
     }
 
     fun selectResult(place: Place) {
+        searchJob?.cancel()
         applyPlace(place, _ui.value.target)
         val next = if (_ui.value.target == MapTarget.PICKUP) MapTarget.DROPOFF else MapTarget.PICKUP
-        _ui.value = _ui.value.copy(target = next, results = emptyList(), query = "", searchMessage = null)
+        _ui.value = _ui.value.copy(target = next, results = emptyList(), isSearching = false, query = "", searchMessage = null)
     }
 
     fun onMapTap(point: Coordinate, target: MapTarget, context: Context) {
@@ -104,7 +118,10 @@ class MapViewModel : ViewModel() {
 
     fun calculate(context: Context) = CalculationCoordinator.calculate(context)
 
+    fun dismissError() = RideSessionRepository.setError(null)
+
     fun clearRide() {
+        searchJob?.cancel()
         RideSessionRepository.clearRide()
         _ui.value = MapUiState()
     }

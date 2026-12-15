@@ -40,12 +40,15 @@ class CaptureReviewViewModel : ViewModel() {
     val finished: SharedFlow<Unit> = _finished.asSharedFlow()
 
     init {
-        val ocr = RideSessionRepository.pendingOcr.value
-        _ui.value = _ui.value.copy(
-            pickupQuery = ocr?.pickupGuess.orEmpty(),
-            dropoffQuery = ocr?.dropoffGuess.orEmpty(),
-            message = ocr?.confidenceNote ?: ErrorMessages.LOCATION_NOT_DETECTED
-        )
+        viewModelScope.launch {
+            RideSessionRepository.pendingOcr.collect { ocr ->
+                _ui.value = ReviewUiState(
+                    pickupQuery = ocr?.pickupGuess.orEmpty(),
+                    dropoffQuery = ocr?.dropoffGuess.orEmpty(),
+                    message = ocr?.confidenceNote ?: ErrorMessages.LOCATION_NOT_DETECTED
+                )
+            }
+        }
     }
 
     fun setActiveTarget(target: MapTarget) {
@@ -92,11 +95,26 @@ class CaptureReviewViewModel : ViewModel() {
             var dropoff = _ui.value.selectedDropoff
             _ui.value = _ui.value.copy(error = null, isSearching = true)
 
-            if (pickup == null) pickup = resolveOrNull(MapTarget.PICKUP)
-            if (dropoff == null) dropoff = resolveOrNull(MapTarget.DROPOFF)
+            if (pickup == null) {
+                pickup = resolveOrNull(MapTarget.PICKUP)
+                if (pickup != null) {
+                    _ui.value = _ui.value.copy(selectedPickup = pickup)
+                }
+            }
+            if (pickup == null) {
+                _ui.value = _ui.value.copy(isSearching = false)
+                return@launch
+            }
+
+            if (dropoff == null) {
+                dropoff = resolveOrNull(MapTarget.DROPOFF)
+                if (dropoff != null) {
+                    _ui.value = _ui.value.copy(selectedDropoff = dropoff)
+                }
+            }
             _ui.value = _ui.value.copy(isSearching = false)
 
-            if (pickup == null || dropoff == null) return@launch
+            if (dropoff == null) return@launch
 
             RideSessionRepository.setPickup(pickup)
             RideSessionRepository.setDropoff(dropoff)

@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -146,14 +147,26 @@ fun OverlayUi(
                     .padding(12.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .dragAndTap(onDrag) { onAction(OverlayAction.MINIMIZE) },
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("RideDistance", fontWeight = FontWeight.Bold, color = AccentGreen)
-                    Text("✕", color = MutedText, modifier = Modifier.clickable { onAction(OverlayAction.CLOSE) })
+                    Text(
+                        "RideDistance",
+                        fontWeight = FontWeight.Bold,
+                        color = AccentGreen,
+                        modifier = Modifier
+                            .weight(1f)
+                            .dragAndTap(onDrag) { onAction(OverlayAction.MINIMIZE) }
+                            .padding(vertical = 2.dp)
+                    )
+                    Text(
+                        "✕",
+                        color = MutedText,
+                        modifier = Modifier
+                            .clickable { onAction(OverlayAction.CLOSE) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
 
                 if (session.demoMode) {
@@ -168,7 +181,23 @@ fun OverlayUi(
                 DistanceRow("Total Distance", FormatUtils.formatDistance(session.totalDistanceMeters, format), highlight = true)
 
                 session.error?.let { errorText ->
-                    Text(errorText, color = DangerRed, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
+                    Text(
+                        errorText,
+                        color = DangerRed,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                } ?: session.message?.let { infoText ->
+                    Text(
+                        infoText,
+                        color = MutedText,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
 
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -176,7 +205,11 @@ fun OverlayUi(
                     SmallButton("Manual Edit", Modifier.weight(1f)) { onAction(OverlayAction.MANUAL) }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton("Calculate", Modifier.weight(1f)) { onAction(OverlayAction.CALCULATE) }
+                    SmallButton(
+                        text = if (session.isCalculating) "Calculating…" else "Calculate",
+                        modifier = Modifier.weight(1f),
+                        enabled = !session.isCalculating
+                    ) { onAction(OverlayAction.CALCULATE) }
                     SmallButton("Show Route", Modifier.weight(1f)) { onAction(OverlayAction.MAP) }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -218,19 +251,31 @@ private fun DistanceRow(label: String, value: String, highlight: Boolean = false
 }
 
 @Composable
-private fun SmallButton(text: String, modifier: Modifier, onClick: () -> Unit) {
+private fun SmallButton(
+    text: String,
+    modifier: Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.height(38.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
         shape = RoundedCornerShape(10.dp)
-    ) { Text(text, fontSize = 11.sp, maxLines = 1) }
+    ) { Text(text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable
 private fun SmallOutlined(text: String, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = modifier.height(34.dp), shape = RoundedCornerShape(10.dp)) {
-        Text(text, fontSize = 11.sp)
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.height(34.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Text(text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

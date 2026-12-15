@@ -151,18 +151,32 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
                         scope.launch {
-                            if (routingText.isBlank()) routingText = "https://router.project-osrm.org/"
-                            if (geocodingText.isBlank()) geocodingText = "https://nominatim.openstreetmap.org/"
-                            SettingsRepository.setRoutingBaseUrl(routingText)
-                            SettingsRepository.setGeocodingBaseUrl(geocodingText)
+                            val normalizedRouting = if (routingText.isBlank()) {
+                                SettingsRepository.DEFAULT_ROUTING_URL
+                            } else {
+                                SettingsRepository.validateAndNormalizeHttpsUrl(routingText)
+                            }
+                            val normalizedGeocoding = if (geocodingText.isBlank()) {
+                                SettingsRepository.DEFAULT_GEOCODING_URL
+                            } else {
+                                SettingsRepository.validateAndNormalizeHttpsUrl(geocodingText)
+                            }
+                            if (normalizedRouting == null || normalizedGeocoding == null) {
+                                toast("Enter a valid HTTPS URL (plain http:// is blocked).")
+                                return@launch
+                            }
+                            routingText = normalizedRouting
+                            geocodingText = normalizedGeocoding
+                            SettingsRepository.setRoutingBaseUrl(normalizedRouting)
+                            SettingsRepository.setGeocodingBaseUrl(normalizedGeocoding)
                             urlsEdited = false
                             toast("Service URLs saved.")
                         }
                     }) { Text("Save URLs") }
                     OutlinedButton(onClick = {
                         scope.launch {
-                            routingText = "https://router.project-osrm.org/"
-                            geocodingText = "https://nominatim.openstreetmap.org/"
+                            routingText = SettingsRepository.DEFAULT_ROUTING_URL
+                            geocodingText = SettingsRepository.DEFAULT_GEOCODING_URL
                             SettingsRepository.setRoutingBaseUrl(routingText)
                             SettingsRepository.setGeocodingBaseUrl(geocodingText)
                             urlsEdited = false

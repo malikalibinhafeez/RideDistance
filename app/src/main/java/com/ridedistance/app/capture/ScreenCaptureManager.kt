@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.WindowManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -124,14 +125,24 @@ class ScreenCaptureManager(private val context: Context) {
     }
 
     private fun captureSize(): Pair<Int, Int> {
+        val displayManager = context.getSystemService(DisplayManager::class.java)
+        val defaultDisplay = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
         val bounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wm = context.getSystemService(WindowManager::class.java)
-            val rect = wm.currentWindowMetrics.bounds
+            val displayContext = if (defaultDisplay != null) {
+                context.createDisplayContext(defaultDisplay)
+            } else {
+                context
+            }
+            val rect = displayContext.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
             rect.width() to rect.height()
         } else {
-            @Suppress("DEPRECATION")
-            val metrics = DisplayMetrics().also {
-                context.getSystemService(WindowManager::class.java).defaultDisplay.getMetrics(it)
+            val metrics = DisplayMetrics()
+            if (defaultDisplay != null) {
+                @Suppress("DEPRECATION")
+                defaultDisplay.getRealMetrics(metrics)
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(metrics)
             }
             metrics.widthPixels to metrics.heightPixels
         }
@@ -150,21 +161,43 @@ class ScreenCaptureManager(private val context: Context) {
         buffer.get(bytes)
 
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val expectedStride = width * plane.pixelStride
-        if (plane.rowStride == expectedStride && plane.pixelStride == 4) {
-            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(bytes))
-        } else {
-            val rowBytes = ByteArray(width * plane.pixelStride)
-            val outBuffer = ByteBuffer.allocate(width * height * 4)
-            for (row in 0 until height) {
-                val start = row * plane.rowStride
-                if (start + rowBytes.size > bytes.size) break
-                System.arraycopy(bytes, start, rowBytes, 0, rowBytes.size)
-                outBuffer.put(rowBytes)
-            }
-            outBuffer.rewind()
-            bitmap.copyPixelsFromBuffer(outBuffer)
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (pixelStride == 4 && rowStride == width * 4 && bytes.size >= width * height * 4) {
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(bytes, 0, width * height * 4))
+            return bitmap
         }
+
+        val outBuffer = ByteBuffer.allocate(width * height * 4)
+        if (pixelStride == 4) {
+            val rowSize = width * 4
+            for (row in 0 until height) {
+                val start = row * rowStride
+                val available = (bytes.size - start).coerceAtLeast(0)
+                if (available >= rowSize) {
+                    outBuffer.put(bytes, start, rowSize)
+                } else {
+                    if (available > 0) outBuffer.put(bytes, start, available)
+                    val remaining = rowSize - available
+                    for (i in 0 until remaining) outBuffer.put(0)
+                }
+            }
+        } else {
+            val step = pixelStride.coerceAtLeast(4)
+            for (row in 0 until height) {
+                val rowStart = row * rowStride
+                for (col in 0 until width) {
+                    val idx = rowStart + col * step
+                    if (idx + 4 <= bytes.size) {
+                        outBuffer.put(bytes, idx, 4)
+                    } else {
+                        outBuffer.put(0).put(0).put(0).put(0)
+                    }
+                }
+            }
+        }
+        outBuffer.rewind()
+        bitmap.copyPixelsFromBuffer(outBuffer)
         return bitmap
     }
 }

@@ -23,6 +23,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.ridedistance.app.MainActivity
 import com.ridedistance.app.R
 import com.ridedistance.app.capture.CaptureConsentActivity
@@ -41,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class OverlayService : Service() {
     companion object {
@@ -85,6 +87,8 @@ class OverlayService : Service() {
     private var overlayView: OverlayViewHost? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var captureInProgress = false
+    private var dragRemainderX = 0f
+    private var dragRemainderY = 0f
 
     override fun onCreate() {
         super.onCreate()
@@ -113,8 +117,7 @@ class OverlayService : Service() {
                 }
                 val command = intent ?: return START_NOT_STICKY
                 val resultCode = command.getIntExtra(EXTRA_RESULT_CODE, -1)
-                @Suppress("DEPRECATION")
-                val data = command.getParcelableExtra<Intent>(EXTRA_CAPTURE_DATA)
+                val data = IntentCompat.getParcelableExtra(command, EXTRA_CAPTURE_DATA, Intent::class.java)
                 if (resultCode == -1 || data == null) {
                     requestCaptureConsent()
                 } else {
@@ -246,8 +249,7 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         )
         params.gravity = Gravity.TOP or Gravity.START
@@ -263,14 +265,22 @@ class OverlayService : Service() {
         } catch (e: Exception) {
             OverlayStatusRepository.setMessage("Overlay could not be displayed: ${e.message}")
             OverlayStatusRepository.setRunning(false)
+            stopSelf()
         }
     }
 
     private fun moveOverlay(dx: Float, dy: Float) {
         val params = layoutParams ?: return
         val view = overlayView ?: return
-        params.x += dx.toInt()
-        params.y += dy.toInt()
+        dragRemainderX += dx
+        dragRemainderY += dy
+        val stepX = dragRemainderX.roundToInt()
+        val stepY = dragRemainderY.roundToInt()
+        if (stepX == 0 && stepY == 0) return
+        dragRemainderX -= stepX
+        dragRemainderY -= stepY
+        params.x += stepX
+        params.y += stepY
         clampPosition()
         try {
             windowManager.updateViewLayout(view, params)
@@ -350,6 +360,7 @@ class OverlayService : Service() {
             return
         }
         captureInProgress = true
+        NotificationManagerCompat.from(this).cancel(CAPTURE_NOTIFICATION_ID)
         serviceScope.launch {
             val overlay = overlayView
             try {
@@ -404,6 +415,16 @@ class OverlayService : Service() {
         val intent = Intent(this, CaptureConsentActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
+        try {
+            startActivity(intent)
+            val msg = "Authorize the one-time screen capture in the dialog."
+            OverlayStatusRepository.setMessage(msg)
+            RideSessionRepository.setMessage(msg)
+            return
+        } catch (_: Exception) {
+            // Background activity launch blocked on this device; fall back to notification.
+        }
+
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val pendingIntent = PendingIntent.getActivity(this, 2, intent, flags)
@@ -418,20 +439,17 @@ class OverlayService : Service() {
         if (PermissionHelper.hasNotificationPermission(this)) {
             try {
                 NotificationManagerCompat.from(this).notify(CAPTURE_NOTIFICATION_ID, notification)
-                OverlayStatusRepository.setMessage("Tap the notification to authorize a one-time screen capture.")
+                val msg = "Tap the notification to authorize a one-time screen capture."
+                OverlayStatusRepository.setMessage(msg)
+                RideSessionRepository.setMessage(msg)
                 return
             } catch (_: SecurityException) {
-                // Fall through to the direct consent screen.
+                // Handled below.
             }
         }
-        try {
-            startActivity(intent)
-            OverlayStatusRepository.setMessage("Authorize the one-time screen capture in the dialog.")
-        } catch (_: Exception) {
-            OverlayStatusRepository.setMessage(
-                "Allow notifications or display-over-other-apps to authorize screen capture."
-            )
-        }
+        val fallbackMsg = "Allow notifications or display-over-other-apps to authorize screen capture."
+        OverlayStatusRepository.setMessage(fallbackMsg)
+        RideSessionRepository.setError(fallbackMsg)
     }
 
     private fun openCaptureReview() {
@@ -481,7 +499,7 @@ class OverlayService : Service() {
 
     private fun appPendingIntent(route: String): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
-            putExtra(EXTRA_ROUTE_FOR_NOTIFICATION, route)
+            putExtra(MainActivity.EXTRA_ROUTE, route)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
@@ -503,5 +521,3 @@ class OverlayService : Service() {
         expanded.value = false
     }
 }
-
-private const val EXTRA_ROUTE_FOR_NOTIFICATION = "route"

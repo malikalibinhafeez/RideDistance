@@ -23,6 +23,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.ridedistance.app.capture.CaptureReviewActivity
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.overlay.OverlayService
 import com.ridedistance.app.ui.AppActions
@@ -135,7 +136,7 @@ class MainActivity : ComponentActivity() {
             toast("Overlay stopped.")
         },
         requestCapture = { requestScreenCapture() },
-        openCaptureReview = { routeRequest.value = "home" },
+        openCaptureReview = { startActivity(Intent(this, CaptureReviewActivity::class.java)) },
         toast = { toast(it) }
     )
 

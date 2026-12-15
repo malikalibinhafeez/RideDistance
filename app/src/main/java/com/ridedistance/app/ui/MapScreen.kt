@@ -5,10 +5,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +62,7 @@ import com.ridedistance.app.utils.FormatUtils
 import kotlinx.coroutines.delay
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
@@ -149,7 +153,7 @@ fun MapScreen(navController: NavController, actions: AppActions) {
                     )
                     AnimatedVisibility(ui.results.isNotEmpty() || ui.searchMessage != null) {
                         Card(colors = CardDefaults.cardColors(containerColor = CardBackground), modifier = Modifier.fillMaxWidth()) {
-                            LazyColumn(Modifier.padding(4.dp)) {
+                            LazyColumn(Modifier.padding(4.dp).heightIn(max = 190.dp)) {
                                 ui.searchMessage?.let {
                                     item { Text(it, color = WarningAmber, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp)) }
                                 }
@@ -171,14 +175,28 @@ fun MapScreen(navController: NavController, actions: AppActions) {
                 }
             }
 
-            Row(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(onClick = { holder.mapView?.controller?.zoomOut() }) { Text("−") }
-                OutlinedButton(onClick = { holder.mapView?.controller?.zoomIn() }) { Text("+") }
+                OutlinedButton(
+                    onClick = { holder.mapView?.controller?.zoomIn() },
+                    modifier = Modifier.size(44.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                        containerColor = CardBackground.copy(alpha = 0.92f)
+                    )
+                ) { Text("+") }
+                OutlinedButton(
+                    onClick = { holder.mapView?.controller?.zoomOut() },
+                    modifier = Modifier.size(44.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                        containerColor = CardBackground.copy(alpha = 0.92f)
+                    )
+                ) { Text("−") }
             }
 
             Card(
@@ -186,8 +204,8 @@ fun MapScreen(navController: NavController, actions: AppActions) {
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(12.dp)
-                    .fillMaxWidth(0.72f)
+                    .padding(start = 12.dp, bottom = 12.dp, end = 68.dp)
+                    .fillMaxWidth()
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Tap map or drag markers to adjust", style = MaterialTheme.typography.bodyMedium, color = MutedText)
@@ -196,7 +214,11 @@ fun MapScreen(navController: NavController, actions: AppActions) {
                     Text("Pickup distance  ${FormatUtils.formatDistance(session.pickupDistanceMeters, format)}", fontWeight = FontWeight.SemiBold)
                     Text("Drop-off distance  ${FormatUtils.formatDistance(session.dropoffDistanceMeters, format)}", fontWeight = FontWeight.SemiBold)
                     Text("Total  ${FormatUtils.formatDistance(session.totalDistanceMeters, format)}", color = AccentGreen, fontWeight = FontWeight.Bold)
-                    Button(onClick = { viewModel.calculate(context) }, modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { viewModel.calculate(context) },
+                        enabled = !session.isCalculating,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(if (session.isCalculating) "Calculating…" else "Calculate road distance")
                     }
                     TextButton(onClick = viewModel::clearRide) { Text("Clear locations") }
@@ -206,9 +228,22 @@ fun MapScreen(navController: NavController, actions: AppActions) {
 
             session.error?.let {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = DangerRed.copy(alpha = 0.18f)),
-                    modifier = Modifier.align(Alignment.Center).padding(12.dp)
-                ) { Text(it, color = DangerRed, modifier = Modifier.padding(12.dp)) }
+                    colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF3A1F22)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(it, color = DangerRed, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = viewModel::dismissError) { Text("Dismiss") }
+                    }
+                }
             }
         }
     }
@@ -287,26 +322,47 @@ private fun syncMapOverlays(
         mapView.overlays.add(mark)
     }
 
-    if (session.routePoints.size >= 2) {
-        val points = session.routePoints.map { GeoPoint(it.latitude, it.longitude) }
-        val line = Polyline(mapView)
-        line.setPoints(points)
-        line.setColor(AccentGreen.toArgb())
-        line.setWidth(8f)
-        mapView.overlays.add(line)
+    val routeGeoPoints = if (session.routePoints.size >= 2) {
+        session.routePoints.map { GeoPoint(it.latitude, it.longitude) }.also { points ->
+            val line = Polyline(mapView)
+            line.setPoints(points)
+            line.setColor(AccentGreen.toArgb())
+            line.setWidth(8f)
+            mapView.overlays.add(line)
+        }
+    } else {
+        emptyList()
     }
 
     val center = session.dropoff ?: session.pickup ?: session.rider?.let {
         Place(name = "You", address = "", latitude = it.latitude, longitude = it.longitude)
     }
     val key = listOf(
-        center?.latitude?.toString(), center?.longitude?.toString(),
-        session.routePoints.size.toString(), zoom.toString()
+        center?.latitude?.toString(),
+        center?.longitude?.toString(),
+        routeGeoPoints.size.toString(),
+        routeGeoPoints.firstOrNull()?.toString(),
+        routeGeoPoints.lastOrNull()?.toString(),
+        zoom.toString()
     ).joinToString("|")
-    if (center != null && holder.lastCenterKey != key) {
-        mapView.controller.setCenter(GeoPoint(center.latitude, center.longitude))
-        mapView.controller.setZoom(zoom.toDouble())
-        holder.lastCenterKey = key
+    if (holder.lastCenterKey != key) {
+        if (routeGeoPoints.size >= 2) {
+            val box = BoundingBox.fromGeoPoints(routeGeoPoints)
+            if (mapView.width > 0 && mapView.height > 0) {
+                mapView.zoomToBoundingBox(box, true, 96)
+            } else {
+                mapView.post {
+                    if (mapView.width > 0 && mapView.height > 0) {
+                        mapView.zoomToBoundingBox(box, true, 96)
+                    }
+                }
+            }
+            holder.lastCenterKey = key
+        } else if (center != null) {
+            mapView.controller.setCenter(GeoPoint(center.latitude, center.longitude))
+            mapView.controller.setZoom(zoom.toDouble())
+            holder.lastCenterKey = key
+        }
     }
     mapView.invalidate()
 }

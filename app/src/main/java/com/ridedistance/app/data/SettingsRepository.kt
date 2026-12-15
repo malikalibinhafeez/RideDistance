@@ -15,12 +15,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val Context.rideDataStore: DataStore<Preferences> by preferencesDataStore(name = "ride_distance_prefs")
 
 object SettingsRepository {
-    private const val DEFAULT_ROUTING_URL = "https://router.project-osrm.org/"
-    private const val DEFAULT_GEOCODING_URL = "https://nominatim.openstreetmap.org/"
+    const val DEFAULT_ROUTING_URL = "https://router.project-osrm.org/"
+    const val DEFAULT_GEOCODING_URL = "https://nominatim.openstreetmap.org/"
 
     private val KEY_DISTANCE_FORMAT = stringPreferencesKey("distance_format")
     private val KEY_DEFAULT_ZOOM = floatPreferencesKey("default_map_zoom")
@@ -102,10 +103,22 @@ object SettingsRepository {
         requireStore().edit { prefs -> block(prefs) }
     }
 
-    private fun normalizeUrl(raw: String, fallback: String): String {
+    private fun normalizeUrl(raw: String, fallback: String): String =
+        validateAndNormalizeHttpsUrl(raw) ?: fallback
+
+    /**
+     * Validates and normalizes a user-supplied base URL. Plain `http://` is
+     * rejected because `usesCleartextTraffic="false"` in the manifest blocks
+     * cleartext requests at runtime.
+     */
+    fun validateAndNormalizeHttpsUrl(raw: String): String? {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return fallback
-        val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "https://$trimmed"
-        return if (withScheme.endsWith("/")) withScheme else "$withScheme/"
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("http://", ignoreCase = true)) return null
+        val withScheme = if (trimmed.startsWith("https://", ignoreCase = true)) trimmed else "https://$trimmed"
+        val parsed = withScheme.toHttpUrlOrNull() ?: return null
+        if (!parsed.isHttps || parsed.host.isBlank()) return null
+        val normalized = parsed.toString()
+        return if (normalized.endsWith("/")) normalized else "$normalized/"
     }
 }

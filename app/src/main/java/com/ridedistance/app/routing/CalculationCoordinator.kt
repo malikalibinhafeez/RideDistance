@@ -10,27 +10,34 @@ import com.ridedistance.app.location.LocationResult
 import com.ridedistance.app.utils.ErrorMessages
 import com.ridedistance.app.utils.PermissionHelper
 import com.ridedistance.app.utils.toUserMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 object CalculationCoordinator {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val running = AtomicBoolean(false)
+    private val generation = AtomicLong(0L)
+    @Volatile
+    private var activeJob: Job? = null
 
     /** Fire-and-forget entry point used by both Compose UI and the overlay service. */
     fun calculate(context: Context) {
-        if (!running.compareAndSet(false, true)) return
+        val runId = generation.incrementAndGet()
+        activeJob?.cancel()
         RideSessionRepository.setCalculating(true)
-        scope.launch {
+        val appContext = context.applicationContext
+        activeJob = scope.launch {
             try {
-                runCalculation(context.applicationContext)
+                runCalculation(appContext)
             } finally {
-                running.set(false)
-                RideSessionRepository.setCalculating(false)
+                if (generation.get() == runId) {
+                    RideSessionRepository.setCalculating(false)
+                }
             }
         }
     }
@@ -82,7 +89,7 @@ object CalculationCoordinator {
                 RoutingManager.route(rider.toCoordinate(), pickup.toCoordinate())
             }
             val toDropoff = RoutingManager.route(pickup.toCoordinate(), dropoff.toCoordinate())
-            val points = (toPickup?.points.orEmpty() + toDropoff.points).distinct()
+            val points = mergeRoutePoints(toPickup?.points.orEmpty(), toDropoff.points)
 
             // If the rider edited a location while the request was running, the
             // result belongs to the old locations and must not be displayed.
@@ -102,9 +109,17 @@ object CalculationCoordinator {
             if (locationWarning != null) {
                 RideSessionRepository.update { copy(error = locationWarning) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             RideSessionRepository.setError(context.toUserMessage(e))
         }
+    }
+
+    internal fun mergeRoutePoints(first: List<Coordinate>, second: List<Coordinate>): List<Coordinate> {
+        if (first.isEmpty()) return second
+        if (second.isEmpty()) return first
+        return if (first.last() == second.first()) first + second.drop(1) else first + second
     }
 
     private fun LocationFix.toCoordinate() = Coordinate(latitude, longitude)

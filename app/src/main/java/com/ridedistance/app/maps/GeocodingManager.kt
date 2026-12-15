@@ -10,11 +10,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Query
-import java.util.Locale
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLException
 
 private interface NominatimApi {
     @GET("search")
@@ -50,7 +55,7 @@ data class NominatimPlace(
 object GeocodingManager {
     private val rateLimit = Mutex()
     private var lastRequestAt = 0L
-    private val cache = mutableMapOf<String, Api>()
+    private val cache = ConcurrentHashMap<String, Api>()
 
     private data class Api(val service: NominatimApi)
 
@@ -103,12 +108,12 @@ object GeocodingManager {
         result.toPlace()
     }
 
-    private fun NominatimPlace.toPlace(): Place? {
+    internal fun NominatimPlace.toPlace(): Place? {
         val lat = lat?.toDoubleOrNull()
         val lon = lon?.toDoubleOrNull()
         val full = displayName?.trim().orEmpty()
         if (lat == null || lon == null || full.isEmpty()) return null
-        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+        if (lat.isNaN() || lon.isNaN() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
         val parts = full.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         val name = parts.firstOrNull() ?: full
         val address = if (parts.size > 1) parts.drop(1).joinToString(", ") else full
@@ -121,6 +126,15 @@ object GeocodingManager {
         )
     }
 
-    fun searchErrorMessage(throwable: Throwable?): String =
-        ErrorMessages.GEOCODING_FAILED
+    fun searchErrorMessage(throwable: Throwable?): String = when (throwable) {
+        is SocketTimeoutException -> "Address search timed out. Check your connection and try again."
+        is SSLException -> "Secure connection failed. Check the configured geocoding URL."
+        is UnknownHostException, is IOException -> "Internet unavailable. Check mobile data or Wi-Fi."
+        is HttpException -> if (throwable.code() == 429) {
+            "Geocoding service is busy (rate-limited). Wait a moment and try again."
+        } else {
+            ErrorMessages.GEOCODING_FAILED
+        }
+        else -> ErrorMessages.GEOCODING_FAILED
+    }
 }
