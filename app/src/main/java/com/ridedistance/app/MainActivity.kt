@@ -128,6 +128,8 @@ class MainActivity : ComponentActivity() {
         startOverlay = { startOverlayFlow() },
         stopOverlay = {
             OverlayService.stop(this)
+            OverlayStatusRepository.setRunning(false)
+            OverlayStatusRepository.setCaptureAuthorized(false)
             toast("Overlay stopped.")
         },
         requestCapture = { requestScreenCapture() },
@@ -147,8 +149,21 @@ class MainActivity : ComponentActivity() {
         // The idle overlay runs as a location/specialUse foreground service,
         // so no screen-capture consent is needed just to start it. Consent is
         // requested only when the rider taps Capture.
-        OverlayService.start(this)
-        toast("Overlay started. Open inDrive and tap the floating button.")
+        // startForegroundService can throw on some OEM builds (MIUI) when
+        // background-start restrictions apply; surface that instead of
+        // crashing the whole app.
+        try {
+            OverlayService.start(this)
+            toast("Overlay started. Open inDrive and tap the floating button.")
+        } catch (e: Exception) {
+            OverlayStatusRepository.setRunning(false)
+            OverlayStatusRepository.setMessage(
+                "Overlay could not start: ${e.message ?: e.javaClass.simpleName}. " +
+                    "On Xiaomi/MIUI also allow 'Display pop-up windows while " +
+                    "running in background' for RideDistance."
+            )
+            toast("Overlay could not start. Check MIUI pop-up permission.")
+        }
     }
 
     private fun requestScreenCapture() {

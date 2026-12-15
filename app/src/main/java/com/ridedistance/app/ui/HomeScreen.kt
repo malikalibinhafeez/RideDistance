@@ -149,14 +149,18 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                         onClick = actions.startOverlay,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
-                        shape = RoundedCornerShape(16.dp),
-                        enabled = !overlayRunning
+                        shape = RoundedCornerShape(16.dp)
+                        // Always enabled: if the service is running but the
+                        // bubble failed to show (seen on MIUI), tapping Start
+                        // again must retry instead of being greyed out.
                     ) { Text("Start Overlay", style = MaterialTheme.typography.titleMedium) }
 
                     OutlinedButton(
                         onClick = actions.stopOverlay,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                        enabled = overlayRunning,
+                        // Always enabled for the same reason: the rider must
+                        // always be able to kill a stuck overlay service,
+                        // even when our running flag is out of sync.
                         shape = RoundedCornerShape(16.dp)
                     ) { Text("Stop Overlay") }
 
