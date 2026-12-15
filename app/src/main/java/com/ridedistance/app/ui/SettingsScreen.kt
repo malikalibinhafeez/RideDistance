@@ -10,7 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +55,7 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
     val bubbleSize by remember { SettingsRepository.bubbleSizeDp() }.collectAsStateWithLifecycle(56f)
     val ocrEnabled by remember { SettingsRepository.ocrEnabled() }.collectAsStateWithLifecycle(true)
     val gpsEnabled by remember { SettingsRepository.gpsEnabled() }.collectAsStateWithLifecycle(true)
+    val autoCalculate by remember { SettingsRepository.autoCalculate() }.collectAsStateWithLifecycle(true)
     val routingUrl by remember { SettingsRepository.routingBaseUrl() }
         .collectAsStateWithLifecycle("https://router.project-osrm.org/")
     val geocodingUrl by remember { SettingsRepository.geocodingBaseUrl() }
@@ -73,7 +74,7 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
             title = { Text("Settings") },
             navigationIcon = {
                 IconButton(onClick = { navController.popBackStack() }) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
             }
         )
@@ -125,6 +126,15 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
             SettingsCard(title = "Features") {
                 SettingSwitch("Enable OCR", ocrEnabled) { scope.launch { SettingsRepository.setOcrEnabled(it) } }
                 SettingSwitch("Enable GPS for pickup distance", gpsEnabled) { scope.launch { SettingsRepository.setGpsEnabled(it) } }
+                SettingSwitch("Auto-calculate after reading", autoCalculate) {
+                    scope.launch { SettingsRepository.setAutoCalculate(it) }
+                }
+                Text(
+                    "When both detected addresses have one clear match, the distance is calculated " +
+                        "immediately. Otherwise the confirmation screen opens.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MutedText
+                )
             }
 
             SettingsCard(title = "Services (advanced)") {

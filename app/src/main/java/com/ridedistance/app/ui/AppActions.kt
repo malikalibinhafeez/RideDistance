@@ -2,6 +2,7 @@ package com.ridedistance.app.ui
 
 data class AppActions(
     val requestOverlayPermission: () -> Unit,
+    val requestUsageAccess: () -> Unit,
     val requestLocationPermission: () -> Unit,
     val requestNotificationPermission: () -> Unit,
     val startOverlay: () -> Unit,
@@ -13,6 +14,7 @@ data class AppActions(
 
 val NoOpActions = AppActions(
     requestOverlayPermission = {},
+    requestUsageAccess = {},
     requestLocationPermission = {},
     requestNotificationPermission = {},
     startOverlay = {},

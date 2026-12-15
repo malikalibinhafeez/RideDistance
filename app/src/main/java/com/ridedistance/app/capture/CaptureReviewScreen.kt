@@ -11,7 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -53,7 +53,7 @@ fun CaptureReviewScreen(viewModel: CaptureReviewViewModel, onClose: () -> Unit) 
             title = { Text("Confirm locations") },
             navigationIcon = {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
             }
         )
@@ -92,7 +92,6 @@ fun CaptureReviewScreen(viewModel: CaptureReviewViewModel, onClose: () -> Unit) 
 
             AddressEditor(
                 title = "Pickup",
-                target = MapTarget.PICKUP,
                 query = ui.pickupQuery,
                 results = ui.pickupResults,
                 selected = ui.selectedPickup,
@@ -105,7 +104,6 @@ fun CaptureReviewScreen(viewModel: CaptureReviewViewModel, onClose: () -> Unit) 
 
             AddressEditor(
                 title = "Drop-off",
-                target = MapTarget.DROPOFF,
                 query = ui.dropoffQuery,
                 results = ui.dropoffResults,
                 selected = ui.selectedDropoff,
@@ -134,7 +132,6 @@ fun CaptureReviewScreen(viewModel: CaptureReviewViewModel, onClose: () -> Unit) 
 @Composable
 private fun AddressEditor(
     title: String,
-    target: MapTarget,
     query: String,
     results: List<Place>,
     selected: Place?,

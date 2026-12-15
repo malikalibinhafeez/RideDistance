@@ -3,6 +3,7 @@ package com.ridedistance.app.routing
 import com.ridedistance.app.data.model.Coordinate
 import com.ridedistance.app.maps.GeocodingManager.toPlace
 import com.ridedistance.app.maps.NominatimPlace
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -51,5 +52,20 @@ class RoutingAndGeocodingTest {
             lon = "74.0"
         ).toPlace()
         assertNull(invalid)
+    }
+
+    @Test
+    fun routeThroughShortCircuitsIdenticalPointsToZero() = runBlocking {
+        val p = Coordinate(31.5123, 74.3412)
+        val result = RoutingManager.routeThrough(listOf(p, p, p))
+        assertEquals(2, result.legs.size)
+        assertEquals(0.0, result.legs[0].distanceMeters, 0.0)
+        assertEquals(0.0, result.legs[1].distanceMeters, 0.0)
+        assertEquals(listOf(p), result.points)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun routeThroughRequiresAtLeastTwoPoints(): Unit = runBlocking {
+        RoutingManager.routeThrough(listOf(Coordinate(31.5, 74.3)))
     }
 }

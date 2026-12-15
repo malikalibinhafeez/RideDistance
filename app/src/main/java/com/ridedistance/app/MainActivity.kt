@@ -2,6 +2,7 @@ package com.ridedistance.app
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -18,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -76,7 +76,6 @@ class MainActivity : ComponentActivity() {
             RideDistanceTheme {
                 MainScreen(
                     actions = actions(),
-                    homeViewModel = homeViewModel,
                     routeRequest = routeRequest.asStateFlow(),
                     onRouteConsumed = { routeRequest.value = null }
                 )
@@ -111,15 +110,27 @@ class MainActivity : ComponentActivity() {
 
     private fun actions(): AppActions = AppActions(
         requestOverlayPermission = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                try {
-                    startActivity(intent)
-                } catch (_: Exception) {
-                    toast("Open Settings → Apps → Display over other apps and enable RideDistance.")
+            if (!PermissionHelper.hasOverlayPermission(this)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                    try {
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        toast("Open Settings → Apps → Display over other apps and enable RideDistance.")
+                    }
+                } else {
+                    toast("Enable display over other apps for RideDistance in system settings.")
                 }
             } else {
                 toast("Overlay permission is already granted.")
+            }
+        },
+        requestUsageAccess = {
+            try {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                toast("Enable Usage access for RideDistance so the bubble appears only over inDrive.")
+            } catch (_: Exception) {
+                toast("Open Settings → Apps → Special access → Usage access → RideDistance.")
             }
         },
         requestLocationPermission = {
@@ -161,7 +172,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         OverlayService.start(this)
-        toast("Overlay started. Open inDrive and tap the floating button.")
+        val message = if (PermissionHelper.hasUsageAccess(this)) {
+            "Overlay started. The bubble will appear automatically when inDrive opens."
+        } else {
+            "Overlay started. Grant Usage access so the bubble appears only over inDrive."
+        }
+        toast(message)
     }
 
     private fun requestScreenCapture() {
@@ -180,7 +196,7 @@ class MainActivity : ComponentActivity() {
                 // mediaProjection foreground-service prerequisite. Do not OCR
                 // the app's own screen; ask again on the first capture tap.
                 startAfterCapture = false
-                toast("Overlay started. Tap its Capture button to read inDrive.")
+                toast("Overlay started. Tap the bubble to read inDrive (hold to open the panel).")
             } else {
                 OverlayService.deliverCapture(this, resultCode, data)
             }
@@ -191,7 +207,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshOverlayState() {
-        val manager = getSystemService(ActivityManager::class.java)
+        @Suppress("DEPRECATION")
+        val manager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val running = manager?.getRunningServices(40)?.any {
             it.service.className == OverlayService::class.java.name
         } ?: false
@@ -206,7 +223,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MainScreen(
     actions: AppActions,
-    homeViewModel: HomeViewModel,
     routeRequest: StateFlow<String?>,
     onRouteConsumed: () -> Unit
 ) {
@@ -223,6 +239,6 @@ private fun MainScreen(
     NavHost(navController = navController, startDestination = "home") {
         composable("home") { HomeScreen(navController, actions) }
         composable("settings") { SettingsScreen(navController, actions.toast) }
-        composable("map") { MapScreen(navController, actions) }
+        composable("map") { MapScreen(navController) }
     }
 }

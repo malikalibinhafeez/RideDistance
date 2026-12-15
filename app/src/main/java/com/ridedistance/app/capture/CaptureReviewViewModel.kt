@@ -3,10 +3,12 @@ package com.ridedistance.app.capture
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
 import com.ridedistance.app.data.model.MapTarget
 import com.ridedistance.app.data.model.Place
 import com.ridedistance.app.maps.GeocodingManager
+import com.ridedistance.app.overlay.OverlayService
 import com.ridedistance.app.routing.CalculationCoordinator
 import com.ridedistance.app.utils.ErrorMessages
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +121,9 @@ class CaptureReviewViewModel : ViewModel() {
             RideSessionRepository.setPickup(pickup)
             RideSessionRepository.setDropoff(dropoff)
             CalculationCoordinator.calculate(context)
+            if (OverlayStatusRepository.isRunning.value) {
+                OverlayService.expand(context)
+            }
             _finished.tryEmit(Unit)
         }
     }

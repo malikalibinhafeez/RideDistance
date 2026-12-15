@@ -125,7 +125,8 @@ class ScreenCaptureManager(private val context: Context) {
     }
 
     private fun captureSize(): Pair<Int, Int> {
-        val displayManager = context.getSystemService(DisplayManager::class.java)
+        @Suppress("DEPRECATION")
+        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         val defaultDisplay = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
         val bounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val displayContext = if (defaultDisplay != null) {
@@ -133,7 +134,8 @@ class ScreenCaptureManager(private val context: Context) {
             } else {
                 context
             }
-            val rect = displayContext.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            val wm = displayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val rect = wm.maximumWindowMetrics.bounds
             rect.width() to rect.height()
         } else {
             val metrics = DisplayMetrics()
@@ -142,7 +144,8 @@ class ScreenCaptureManager(private val context: Context) {
                 defaultDisplay.getRealMetrics(metrics)
             } else {
                 @Suppress("DEPRECATION")
-                context.getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(metrics)
+                val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                wm.defaultDisplay.getRealMetrics(metrics)
             }
             metrics.widthPixels to metrics.heightPixels
         }

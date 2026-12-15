@@ -18,6 +18,7 @@ import retrofit2.http.Query
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 
@@ -53,15 +54,22 @@ data class NominatimPlace(
 )
 
 object GeocodingManager {
+    private const val SEARCH_TTL_MS = 10 * 60 * 1000L
+    private const val REVERSE_TTL_MS = 60 * 60 * 1000L
+    private const val CACHE_MAX_ENTRIES = 80
+
     private val rateLimit = Mutex()
     private var lastRequestAt = 0L
-    private val cache = ConcurrentHashMap<String, Api>()
+    private val apiCache = ConcurrentHashMap<String, Api>()
+    private val searchCache = ConcurrentHashMap<String, CachedPlaces>()
+    private val reverseCache = ConcurrentHashMap<String, CachedPlaces>()
 
     private data class Api(val service: NominatimApi)
+    private data class CachedPlaces(val places: List<Place>, val at: Long)
 
     private suspend fun api(): Api = withContext(Dispatchers.IO) {
         val base = SettingsRepository.getGeocodingBaseUrl()
-        cache.getOrPut(base) {
+        apiCache.getOrPut(base) {
             val retrofit = Retrofit.Builder()
                 .baseUrl(base)
                 .client(NetworkUtils.client())
@@ -83,20 +91,31 @@ object GeocodingManager {
     suspend fun search(query: String, limit: Int = 5): List<Place> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.length < 3) return@withContext emptyList()
+        val cappedLimit = limit.coerceIn(1, 10)
+        val base = SettingsRepository.getGeocodingBaseUrl()
+        val key = "$base|$cappedLimit|${clean.lowercase(Locale.US)}"
+        fresh(searchCache, key, SEARCH_TTL_MS)?.let { return@withContext it }
+
         waitForRateLimit()
         val response = api().service.search(
             query = clean,
             format = "jsonv2",
-            limit = limit.coerceIn(1, 10),
+            limit = cappedLimit,
             countryCodes = "pk",
             addressDetails = 0,
             language = "en",
             dedupe = 1
         )
-        response.mapNotNull { it.toPlace() }
+        val places = response.mapNotNull { it.toPlace() }
+        if (places.isNotEmpty()) put(searchCache, key, places, SEARCH_TTL_MS)
+        places
     }
 
     suspend fun reverse(point: Coordinate): Place? = withContext(Dispatchers.IO) {
+        val base = SettingsRepository.getGeocodingBaseUrl()
+        val key = String.format(Locale.US, "%s|%.5f,%.5f", base, point.latitude, point.longitude)
+        fresh(reverseCache, key, REVERSE_TTL_MS)?.let { return@withContext it.firstOrNull() }
+
         waitForRateLimit()
         val result = api().service.reverse(
             lat = point.latitude,
@@ -105,7 +124,36 @@ object GeocodingManager {
             zoom = 18,
             language = "en"
         )
-        result.toPlace()
+        result.toPlace()?.also { put(reverseCache, key, listOf(it), REVERSE_TTL_MS) }
+    }
+
+    private fun fresh(
+        store: ConcurrentHashMap<String, CachedPlaces>,
+        key: String,
+        ttlMs: Long
+    ): List<Place>? {
+        val cached = store[key] ?: return null
+        if (System.currentTimeMillis() - cached.at > ttlMs) {
+            store.remove(key)
+            return null
+        }
+        return cached.places
+    }
+
+    private fun put(
+        store: ConcurrentHashMap<String, CachedPlaces>,
+        key: String,
+        places: List<Place>,
+        ttlMs: Long
+    ) {
+        if (store.size >= CACHE_MAX_ENTRIES) {
+            val now = System.currentTimeMillis()
+            store.entries.removeAll { now - it.value.at > ttlMs }
+            if (store.size >= CACHE_MAX_ENTRIES) {
+                store.keys.firstOrNull()?.let(store::remove)
+            }
+        }
+        store[key] = CachedPlaces(places, System.currentTimeMillis())
     }
 
     internal fun NominatimPlace.toPlace(): Place? {

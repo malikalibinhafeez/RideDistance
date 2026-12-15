@@ -29,6 +29,7 @@ object SettingsRepository {
     private val KEY_BUBBLE_SIZE = floatPreferencesKey("bubble_size_dp")
     private val KEY_OCR_ENABLED = booleanPreferencesKey("ocr_enabled")
     private val KEY_GPS_ENABLED = booleanPreferencesKey("gps_enabled")
+    private val KEY_AUTO_CALCULATE = booleanPreferencesKey("auto_calculate")
     private val KEY_ROUTING_URL = stringPreferencesKey("routing_base_url")
     private val KEY_GEOCODING_URL = stringPreferencesKey("geocoding_base_url")
 
@@ -66,6 +67,10 @@ object SettingsRepository {
         prefs[KEY_GPS_ENABLED] ?: true
     }.flowOn(Dispatchers.IO)
 
+    fun autoCalculate(): Flow<Boolean> = requireStore().data.map { prefs ->
+        prefs[KEY_AUTO_CALCULATE] ?: true
+    }.flowOn(Dispatchers.IO)
+
     fun routingBaseUrl(): Flow<String> = requireStore().data.map { prefs ->
         prefs[KEY_ROUTING_URL] ?: DEFAULT_ROUTING_URL
     }.flowOn(Dispatchers.IO)
@@ -80,6 +85,7 @@ object SettingsRepository {
     suspend fun getBubbleSizeDp(): Float = bubbleSizeDp().first()
     suspend fun isOcrEnabled(): Boolean = ocrEnabled().first()
     suspend fun isGpsEnabled(): Boolean = gpsEnabled().first()
+    suspend fun isAutoCalculateEnabled(): Boolean = autoCalculate().first()
     suspend fun getRoutingBaseUrl(): String = routingBaseUrl().first()
     suspend fun getGeocodingBaseUrl(): String = geocodingBaseUrl().first()
 
@@ -92,6 +98,7 @@ object SettingsRepository {
     suspend fun setBubbleSizeDp(value: Float) = edit { prefs -> prefs[KEY_BUBBLE_SIZE] = value }
     suspend fun setOcrEnabled(value: Boolean) = edit { prefs -> prefs[KEY_OCR_ENABLED] = value }
     suspend fun setGpsEnabled(value: Boolean) = edit { prefs -> prefs[KEY_GPS_ENABLED] = value }
+    suspend fun setAutoCalculate(value: Boolean) = edit { prefs -> prefs[KEY_AUTO_CALCULATE] = value }
     suspend fun setRoutingBaseUrl(value: String) = edit { prefs ->
         prefs[KEY_ROUTING_URL] = normalizeUrl(value, DEFAULT_ROUTING_URL)
     }

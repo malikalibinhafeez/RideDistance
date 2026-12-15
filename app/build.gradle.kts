@@ -18,13 +18,15 @@ android {
 
     defaultConfig {
         applicationId = "com.ridedistance.app"
-        minSdk = 26
+        minSdk = 21
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         vectorDrawables.useSupportLibrary = true
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Real riders use ARM phones. Dropping x86 keeps one APK under 15 MB.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -65,6 +67,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {
@@ -72,6 +75,11 @@ android {
     }
 
     packaging {
+        // Compress native libraries so the downloadable APK stays small.
+        // Android extracts them on install; the download is what riders pay for.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "META-INF/*.kotlin_module"

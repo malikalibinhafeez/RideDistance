@@ -41,7 +41,7 @@ fi
 [ -f "$KS" ] || { echo "Keystore not found: $KS"; exit 1; }
 
 mkdir -p dist
-rm -f dist/RideDistance-arm64.apk dist/RideDistance-universal.apk
+rm -f dist/RideDistance-*.apk dist/*.idsig
 
 if [ -f "$SIGNED" ]; then
   echo "Using Gradle-signed release APK."

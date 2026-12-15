@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -33,21 +35,29 @@ import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
 import com.ridedistance.app.data.SettingsRepository
 import com.ridedistance.app.data.model.DistanceFormat
+import com.ridedistance.app.data.model.OcrResult
+import com.ridedistance.app.data.model.Place
+import com.ridedistance.app.maps.GeocodingManager
 import com.ridedistance.app.routing.CalculationCoordinator
 import com.ridedistance.app.utils.ErrorMessages
 import com.ridedistance.app.utils.PermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class OverlayService : Service() {
     companion object {
         const val ACTION_START = "com.ridedistance.app.overlay.START"
         const val ACTION_STOP = "com.ridedistance.app.overlay.STOP"
+        const val ACTION_EXPAND = "com.ridedistance.app.overlay.EXPAND"
         const val ACTION_CAPTURE = "com.ridedistance.app.overlay.CAPTURE"
         const val ACTION_REQUEST_CAPTURE = "com.ridedistance.app.overlay.REQUEST_CAPTURE"
         const val ACTION_CALCULATE = "com.ridedistance.app.overlay.CALCULATE"
@@ -71,6 +81,11 @@ class OverlayService : Service() {
             context.stopService(Intent(context, OverlayService::class.java))
         }
 
+        fun expand(context: Context) {
+            val intent = Intent(context, OverlayService::class.java).setAction(ACTION_EXPAND)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
         fun deliverCapture(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, OverlayService::class.java).setAction(ACTION_CAPTURE)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
@@ -78,6 +93,17 @@ class OverlayService : Service() {
             ContextCompat.startForegroundService(context, intent)
         }
 
+        internal fun matchesQuery(query: String, place: Place): Boolean {
+            val ignored = setOf("near", "main", "road", "street", "the", "and", "with")
+            val tokens = query.lowercase(Locale.US)
+                .split(Regex("[^a-z0-9]+"))
+                .filter { it.length >= 3 && it !in ignored }
+                .take(4)
+            if (tokens.isEmpty()) return false
+            val haystack = "${place.name} ${place.address}".lowercase(Locale.US)
+            val required = if (tokens.size >= 2) 2 else 1
+            return tokens.count { haystack.contains(it) } >= required
+        }
     }
 
     private lateinit var windowManager: WindowManager
@@ -89,11 +115,16 @@ class OverlayService : Service() {
     private var captureInProgress = false
     private var dragRemainderX = 0f
     private var dragRemainderY = 0f
+    private var foregroundWatcher: Job? = null
+    private var usageQueryEnd = 0L
+    private var lastForegroundPackage: String? = null
+    private var overlayVisible = true
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
-        windowManager = getSystemService(WindowManager::class.java)
+        @Suppress("DEPRECATION")
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         captureManager = ScreenCaptureManager(applicationContext)
         if (!startAsForeground()) {
             stopSelf()
@@ -101,6 +132,7 @@ class OverlayService : Service() {
         }
         OverlayStatusRepository.setRunning(true)
         addOverlayView()
+        startInDriveWatcher()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -138,6 +170,12 @@ class OverlayService : Service() {
                 }
             }
             ACTION_REQUEST_CAPTURE -> requestCaptureConsent()
+            ACTION_EXPAND -> {
+                expanded.value = true
+                overlayVisible = true
+                overlayView?.visibility = View.VISIBLE
+                refreshOverlayLayout()
+            }
             ACTION_CALCULATE -> CalculationCoordinator.calculate(this)
             ACTION_MANUAL, ACTION_MAP -> openApp("map")
             else -> Unit
@@ -162,6 +200,8 @@ class OverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        foregroundWatcher?.cancel()
+        foregroundWatcher = null
         releaseOverlay()
         captureManager.release()
         OverlayStatusRepository.setRunning(false)
@@ -244,10 +284,16 @@ class OverlayService : Service() {
             )
         }
 
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
@@ -330,6 +376,69 @@ class OverlayService : Service() {
         }, 60L)
     }
 
+    /**
+     * Shows the bubble only while inDrive is the foreground app. This uses the
+     * one-time "Usage access" permission; no screen content or history is read.
+     */
+    private fun startInDriveWatcher() {
+        foregroundWatcher = serviceScope.launch {
+            while (isActive) {
+                val intervalMs = refreshForegroundVisibility()
+                delay(intervalMs)
+            }
+        }
+    }
+
+    private suspend fun refreshForegroundVisibility(): Long {
+        if (!PermissionHelper.hasUsageAccess(this@OverlayService)) {
+            // Without usage access the bubble stays available over all
+            // apps; re-check so granting it later works without restart.
+            setOverlayVisible(true)
+            return 3000L
+        }
+        val foreground = withContext(Dispatchers.IO) { currentForegroundPackage() }
+        val inDrive = foreground == null || PermissionHelper.isInDrivePackage(foreground)
+        setOverlayVisible(inDrive)
+        return 1500L
+    }
+
+    private fun currentForegroundPackage(): String? {
+        val manager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return lastForegroundPackage
+        val now = System.currentTimeMillis()
+        val from = if (usageQueryEnd == 0L) now - 10_000L else usageQueryEnd
+        val events = manager.queryEvents(from, now)
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val resumed = event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    event.eventType == UsageEvents.Event.ACTIVITY_RESUMED)
+            val pkg = event.packageName
+            // Ignore SystemUI so permission dialogs, notification shade, or volume
+            // panels do not hide the overlay while the rider stays in inDrive.
+            if (resumed && !pkg.isNullOrBlank() && pkg != "com.android.systemui") {
+                lastForegroundPackage = pkg
+            }
+        }
+        usageQueryEnd = now
+        return lastForegroundPackage
+    }
+
+    private fun setOverlayVisible(visible: Boolean) {
+        if (captureInProgress) return
+        val view = overlayView ?: return
+        if (overlayVisible == visible) return
+        overlayVisible = visible
+        if (!visible) {
+            expanded.value = false
+            view.visibility = View.GONE
+        } else {
+            view.visibility = View.VISIBLE
+            refreshOverlayLayout()
+        }
+    }
+
     private fun handleAction(action: OverlayAction) {
         when (action) {
             OverlayAction.TOGGLE -> {
@@ -398,16 +507,66 @@ class OverlayService : Service() {
                     val result = OCRManager.recognize(bitmap)
                     RideSessionRepository.setOcr(result)
                     RideSessionRepository.setMessage(result.confidenceNote)
-                    openCaptureReview()
+                    if (!tryAutoCalculate(result)) {
+                        openCaptureReview()
+                    }
                 } catch (e: Exception) {
                     RideSessionRepository.setError(ErrorMessages.OCR_FAILED + " " + (e.message ?: ""))
                 } finally {
                     bitmap.recycle()
                 }
             } finally {
-                overlay?.visibility = View.VISIBLE
+                // Re-evaluate foreground app after consent/capture so returning to
+                // inDrive shows the bubble or calculated panel immediately.
                 captureInProgress = false
+                refreshForegroundVisibility()
+                overlay?.visibility = if (overlayVisible) View.VISIBLE else View.GONE
             }
+        }
+    }
+
+    /**
+     * If OCR found both addresses and each one resolves to a single confident
+     * match, calculate immediately and keep the rider in inDrive. Ambiguous or
+     * missing matches fall back to the review screen, so locations are never
+     * invented or guessed silently.
+     */
+    private suspend fun tryAutoCalculate(result: OcrResult): Boolean {
+        if (!SettingsRepository.isAutoCalculateEnabled()) return false
+        val pickupQuery = result.pickupGuess?.trim().orEmpty()
+        val dropoffQuery = result.dropoffGuess?.trim().orEmpty()
+        if (pickupQuery.length < 3 || dropoffQuery.length < 3) return false
+
+        RideSessionRepository.setMessage("Finding the detected pickup and drop-off…")
+        return try {
+            val pickupResults = withContext(Dispatchers.IO) {
+                GeocodingManager.search(pickupQuery, limit = 3)
+            }
+            val dropoffResults = withContext(Dispatchers.IO) {
+                GeocodingManager.search(dropoffQuery, limit = 3)
+            }
+            val pickup = pickupResults.singleOrNull()?.takeIf { matchesQuery(pickupQuery, it) }
+            val dropoff = dropoffResults.singleOrNull()?.takeIf { matchesQuery(dropoffQuery, it) }
+            if (pickup == null || dropoff == null) {
+                RideSessionRepository.setMessage(
+                    "Detected addresses need a quick check. Confirm them on the next screen."
+                )
+                false
+            } else {
+                RideSessionRepository.setPickup(pickup)
+                RideSessionRepository.setDropoff(dropoff)
+                RideSessionRepository.setMessage("Calculating road distance…")
+                overlayVisible = true
+                expanded.value = true
+                refreshOverlayLayout()
+                CalculationCoordinator.calculate(this)
+                true
+            }
+        } catch (_: Exception) {
+            RideSessionRepository.setMessage(
+                "Could not confirm the detected addresses. Check them on the next screen."
+            )
+            false
         }
     }
 

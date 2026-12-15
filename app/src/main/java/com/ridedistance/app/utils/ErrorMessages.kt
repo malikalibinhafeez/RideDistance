@@ -1,6 +1,7 @@
 package com.ridedistance.app.utils
 
 import android.content.Context
+import com.ridedistance.app.BuildConfig
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -28,7 +29,7 @@ object ErrorMessages {
     val STALE_GPS = "Current GPS fix is old or inaccurate. Pickup distance may be unreliable; you can set pickup manually."
     val OCR_DISABLED = "OCR is disabled in Settings. Use manual selection or enable it in Settings."
     val APP_INFO = "About RideDistance\n\n" +
-        "Version 1.0.0 • Kotlin + Jetpack Compose\n" +
+        "Version ${BuildConfig.VERSION_NAME} • Kotlin + Jetpack Compose\n" +
         "OCR: Google ML Kit, processed on your device.\n" +
         "Map: OpenStreetMap / osmdroid.\n" +
         "Routing: OSRM driving profile (not motorcycle-specific).\n" +

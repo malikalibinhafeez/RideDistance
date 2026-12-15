@@ -3,10 +3,13 @@ package com.ridedistance.app.overlay
 import android.content.Context
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -110,6 +113,7 @@ class OverlayViewHost(context: Context) : FrameLayout(context) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OverlayUi(
     expanded: Boolean,
@@ -128,12 +132,21 @@ fun OverlayUi(
                     .graphicsLayer { this.alpha = alpha }
                     .clip(CircleShape)
                     .background(AccentGreen)
-                    .dragAndTap(onDrag) { onAction(OverlayAction.TOGGLE) },
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDrag(dragAmount.x, dragAmount.y)
+                        }
+                    }
+                    .combinedClickable(
+                        onClick = { onAction(OverlayAction.CAPTURE) },
+                        onLongClick = { onAction(OverlayAction.TOGGLE) }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_launcher),
-                    contentDescription = "Open RideDistance",
+                    contentDescription = "Read the current ride. Hold to open the panel.",
                     tint = AppBackground,
                     modifier = Modifier.size((bubbleSizeDp * 0.55f).dp)
                 )
@@ -201,7 +214,7 @@ fun OverlayUi(
                 }
 
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton("Capture & Calculate", Modifier.weight(1f)) { onAction(OverlayAction.CAPTURE) }
+                    SmallButton("Read ride & calculate", Modifier.weight(1f)) { onAction(OverlayAction.CAPTURE) }
                     SmallButton("Manual Edit", Modifier.weight(1f)) { onAction(OverlayAction.MANUAL) }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

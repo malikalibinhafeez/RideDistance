@@ -16,7 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -76,7 +76,7 @@ private class MapHolder {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MapScreen(navController: NavController, actions: AppActions) {
+fun MapScreen(navController: NavController) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val viewModel: MapViewModel = viewModel()
@@ -116,7 +116,7 @@ fun MapScreen(navController: NavController, actions: AppActions) {
             title = { Text("Manual map & distance") },
             navigationIcon = {
                 IconButton(onClick = { navController.popBackStack() }) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
             }
         )
@@ -125,7 +125,6 @@ fun MapScreen(navController: NavController, actions: AppActions) {
             AndroidMapView(
                 holder = holder,
                 viewModel = viewModel,
-                context = context,
                 session = session,
                 zoom = zoom,
                 currentTarget = currentTarget
@@ -260,7 +259,6 @@ private fun TargetChip(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun AndroidMapView(
     holder: MapHolder,
     viewModel: MapViewModel,
-    context: Context,
     session: RideSession,
     zoom: Float,
     currentTarget: MapTarget
@@ -277,8 +275,7 @@ private fun AndroidMapView(
                         if (point != null) {
                             viewModel.onMapTap(
                                 Coordinate(point.latitude, point.longitude),
-                                currentTarget,
-                                context
+                                currentTarget
                             )
                         }
                         return true
@@ -290,7 +287,7 @@ private fun AndroidMapView(
                 onResume()
             }
         },
-        update = { mapView -> syncMapOverlays(mapView, holder, viewModel, context, session, zoom) },
+        update = { mapView -> syncMapOverlays(mapView, holder, viewModel, session, zoom) },
         modifier = Modifier.fillMaxSize()
     )
 }
@@ -299,7 +296,6 @@ private fun syncMapOverlays(
     mapView: MapView,
     holder: MapHolder,
     viewModel: MapViewModel,
-    context: Context,
     session: RideSession,
     zoom: Float
 ) {
@@ -311,13 +307,13 @@ private fun syncMapOverlays(
     }
     session.pickup?.let { place ->
         val mark = marker(mapView, GeoPoint(place.latitude, place.longitude), "Pickup: ${place.displayName}", R.drawable.ic_marker_pickup) { point ->
-            viewModel.onMarkerDragged(point, MapTarget.PICKUP, context)
+            viewModel.onMarkerDragged(point, MapTarget.PICKUP)
         }
         mapView.overlays.add(mark)
     }
     session.dropoff?.let { place ->
         val mark = marker(mapView, GeoPoint(place.latitude, place.longitude), "Drop-off: ${place.displayName}", R.drawable.ic_marker_dropoff) { point ->
-            viewModel.onMarkerDragged(point, MapTarget.DROPOFF, context)
+            viewModel.onMarkerDragged(point, MapTarget.DROPOFF)
         }
         mapView.overlays.add(mark)
     }

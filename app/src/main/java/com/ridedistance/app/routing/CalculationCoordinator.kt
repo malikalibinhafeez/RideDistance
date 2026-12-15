@@ -5,6 +5,7 @@ import com.ridedistance.app.data.RideSessionRepository
 import com.ridedistance.app.data.SettingsRepository
 import com.ridedistance.app.data.model.Coordinate
 import com.ridedistance.app.data.model.LocationFix
+import com.ridedistance.app.data.model.RouteResult
 import com.ridedistance.app.location.AppLocationManager
 import com.ridedistance.app.location.LocationResult
 import com.ridedistance.app.utils.ErrorMessages
@@ -85,11 +86,19 @@ object CalculationCoordinator {
                 locationWarning = ErrorMessages.LOCATION_DENIED
             }
 
-            val toPickup = current?.let { rider ->
-                RoutingManager.route(rider.toCoordinate(), pickup.toCoordinate())
+            val riderPoint = current
+            // One request for rider → pickup → drop-off. When GPS is missing,
+            // only pickup → drop-off is requested.
+            val combined = riderPoint?.let { rider ->
+                RoutingManager.routeThrough(
+                    listOf(rider.toCoordinate(), pickup.toCoordinate(), dropoff.toCoordinate())
+                )
             }
-            val toDropoff = RoutingManager.route(pickup.toCoordinate(), dropoff.toCoordinate())
-            val points = mergeRoutePoints(toPickup?.points.orEmpty(), toDropoff.points)
+            val toPickup = combined?.let { RouteResult(it.legs[0].distanceMeters) }
+            val toDropoff = combined?.let {
+                RouteResult(it.legs[1].distanceMeters, it.points)
+            } ?: RoutingManager.route(pickup.toCoordinate(), dropoff.toCoordinate())
+            val points = combined?.points ?: toDropoff.points
 
             // If the rider edited a location while the request was running, the
             // result belongs to the old locations and must not be displayed.

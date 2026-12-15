@@ -85,16 +85,16 @@ class MapViewModel : ViewModel() {
         _ui.value = _ui.value.copy(target = next, results = emptyList(), isSearching = false, query = "", searchMessage = null)
     }
 
-    fun onMapTap(point: Coordinate, target: MapTarget, context: Context) {
+    fun onMapTap(point: Coordinate, target: MapTarget) {
         viewModelScope.launch {
-            val place = placeForPoint(point, context, "Pinned on map")
+            val place = placeForPoint(point, "Pinned on map")
             applyPlace(place, target)
         }
     }
 
-    fun onMarkerDragged(point: Coordinate, target: MapTarget, context: Context) {
+    fun onMarkerDragged(point: Coordinate, target: MapTarget) {
         viewModelScope.launch {
-            val place = placeForPoint(point, context, "Moved marker")
+            val place = placeForPoint(point, "Moved marker")
             applyPlace(place, target)
         }
     }
@@ -107,7 +107,7 @@ class MapViewModel : ViewModel() {
                     val fix = result.fix
                     RideSessionRepository.setRider(fix)
                     val point = Coordinate(fix.latitude, fix.longitude)
-                    val place = placeForPoint(point, context, "Current GPS location")
+                    val place = placeForPoint(point, "Current GPS location")
                     applyPlace(place, MapTarget.PICKUP)
                     _ui.value = _ui.value.copy(gpsMessage = AppLocationManager.describe(fix))
                 }
@@ -131,7 +131,7 @@ class MapViewModel : ViewModel() {
         else RideSessionRepository.setDropoff(place)
     }
 
-    private suspend fun placeForPoint(point: Coordinate, context: Context, fallbackName: String): Place {
+    private suspend fun placeForPoint(point: Coordinate, fallbackName: String): Place {
         val resolved = withContext(Dispatchers.IO) {
             try {
                 GeocodingManager.reverse(point)

@@ -1,9 +1,11 @@
 package com.ridedistance.app.utils
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 
@@ -20,7 +22,42 @@ object PermissionHelper {
             emptyArray()
         }
 
-    fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
+    fun hasOverlayPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return Settings.canDrawOverlays(context)
+        }
+        // Android 5.x grants SYSTEM_ALERT_WINDOW at install time and has no
+        // per-app overlay screen, so check the app-op directly.
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+            ?: return true
+        @Suppress("DEPRECATION")
+        val mode = appOps.checkOpNoThrow(
+            "android:system_alert_window",
+            Process.myUid(),
+            context.packageName
+        )
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /**
+     * Usage access lets the app notice that inDrive came to the foreground.
+     * It is only used to show/hide the bubble; no usage history is stored.
+     */
+    fun hasUsageAccess(context: Context): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+            ?: return false
+        @Suppress("DEPRECATION")
+        val mode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName
+        )
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** Matches both the inDrive rider and driver apps (legacy inDriver and current inDrive packages). */
+    fun isInDrivePackage(packageName: String?): Boolean =
+        packageName?.contains("indrive", ignoreCase = true) == true
 
     fun hasFineLocation(context: Context): Boolean = granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
 

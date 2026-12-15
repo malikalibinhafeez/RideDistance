@@ -104,6 +104,12 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                     Text("Status", style = MaterialTheme.typography.titleLarge)
                     StatusRow("GPS permission", permissions.location)
                     StatusRow("Overlay permission", permissions.overlay)
+                    StatusRow(
+                        label = "Auto-show over inDrive",
+                        granted = permissions.usageAccess,
+                        readyText = "Enabled",
+                        neededText = "Usage access"
+                    )
                     StatusRow("Notifications", permissions.notifications)
                     StatusRow(
                         label = "Screen capture consent",
@@ -140,11 +146,22 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Floating overlay", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        if (overlayRunning) "Overlay is active. Open inDrive and tap the floating button."
-                        else "Start the bubble, then open inDrive. It stays over other apps where Android allows.",
+                        if (overlayRunning) {
+                            "Overlay is active. The bubble appears automatically when inDrive opens. " +
+                                "Tap it to read the ride; hold it to open the panel."
+                        } else {
+                            "Start once. After that the bubble appears only when inDrive is open."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText
                     )
+                    if (!permissions.usageAccess) {
+                        Text(
+                            "Grant Usage access so RideDistance can show the bubble over inDrive and hide it elsewhere.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WarningAmber
+                        )
+                    }
                     Button(
                         onClick = actions.startOverlay,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -163,6 +180,11 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                     if (!permissions.overlay) {
                         TextButton(onClick = actions.requestOverlayPermission) {
                             Text("Grant display-over-other-apps permission")
+                        }
+                    }
+                    if (!permissions.usageAccess) {
+                        TextButton(onClick = actions.requestUsageAccess) {
+                            Text("Grant usage access for auto-show")
                         }
                     }
                 }

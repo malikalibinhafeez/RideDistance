@@ -28,7 +28,8 @@ object AppLocationManager {
             return@withContext LocationResult.Failure(ErrorMessages.LOCATION_DENIED)
         }
 
-        val systemManager = context.getSystemService(SystemLocationManager::class.java)
+        @Suppress("DEPRECATION")
+        val systemManager = context.getSystemService(Context.LOCATION_SERVICE) as? SystemLocationManager
         if (systemManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             !systemManager.isLocationEnabled
         ) {

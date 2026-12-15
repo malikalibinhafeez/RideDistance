@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 
 data class PermissionSnapshot(
     val overlay: Boolean = false,
+    val usageAccess: Boolean = false,
     val location: Boolean = false,
     val notifications: Boolean = false
 )
@@ -31,6 +32,7 @@ class HomeViewModel : ViewModel() {
     fun refreshPermissions(context: Context) {
         _permissions.value = PermissionSnapshot(
             overlay = PermissionHelper.hasOverlayPermission(context),
+            usageAccess = PermissionHelper.hasUsageAccess(context),
             location = PermissionHelper.hasLocationPermission(context),
             notifications = PermissionHelper.hasNotificationPermission(context)
         )

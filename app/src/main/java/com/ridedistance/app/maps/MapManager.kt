@@ -1,6 +1,7 @@
 package com.ridedistance.app.maps
 
 import android.content.Context
+import com.ridedistance.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
@@ -9,7 +10,7 @@ import java.io.File
 object MapManager {
     fun init(context: Context) {
         val config = Configuration.getInstance()
-        config.userAgentValue = "RideDistance/1.0 (Android OpenStreetMap client)"
+        config.userAgentValue = "RideDistance/${BuildConfig.VERSION_NAME} (Android OpenStreetMap client)"
         config.osmdroidTileCache = File(context.cacheDir, "osmdroid/tiles")
         config.osmdroidBasePath = File(context.cacheDir, "osmdroid")
     }

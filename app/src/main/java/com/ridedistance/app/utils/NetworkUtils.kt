@@ -1,5 +1,6 @@
 package com.ridedistance.app.utils
 
+import com.ridedistance.app.BuildConfig
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -12,7 +13,7 @@ object NetworkUtils {
             .callTimeout(30, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
-                    .header("User-Agent", "RideDistance/1.0 (Android; local distance calculator)")
+                    .header("User-Agent", "RideDistance/${BuildConfig.VERSION_NAME} (Android; local distance calculator)")
                     .build()
                 chain.proceed(request)
             }
