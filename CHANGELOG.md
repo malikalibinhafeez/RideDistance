@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Auto-detect address matching: real inDrive addresses often do not geocode
+  as written, so resolution now tries cleaned query variants (parenthetical
+  and house numbers removed, abbreviations expanded) and, when an address
+  still cannot be matched, falls back to inDrive's own on-screen pickup/ride
+  distances instead of showing nothing.
 - Map taps now set the selected target: tapping the map with "Drop-off"
   selected no longer overwrites the pickup.
 - A stale last-known GPS fix (older than 5 minutes) is no longer used for the

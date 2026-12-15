@@ -191,8 +191,8 @@ fun OverlayUi(
                     Text("DEMO — sample locations", color = DangerRed, fontSize = 11.sp)
                 }
 
-                AddressLine("Pickup", session.pickup?.displayName)
-                AddressLine("Drop-off", session.dropoff?.displayName)
+                AddressLine("Pickup", session.pickup?.displayName ?: session.pickupLabel)
+                AddressLine("Drop-off", session.dropoff?.displayName ?: session.dropoffLabel)
 
                 DistanceRow("Pickup (from you)", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
                 DistanceRow("Ride (pickup to drop-off)", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))

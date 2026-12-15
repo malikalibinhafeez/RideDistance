@@ -13,6 +13,13 @@ import kotlinx.coroutines.flow.update
 data class RideSession(
     val pickup: Place? = null,
     val dropoff: Place? = null,
+    /**
+     * Address text as read from the inDrive screen by auto-detect, for
+     * display when that side could not be geocoded (no [Place], and we
+     * never invent coordinates). In-memory only, like everything here.
+     */
+    val pickupLabel: String? = null,
+    val dropoffLabel: String? = null,
     val rider: LocationFix? = null,
     val pickupDistanceMeters: Double? = null,
     val dropoffDistanceMeters: Double? = null,
@@ -86,6 +93,7 @@ object RideSessionRepository {
         val newDemoMode = place.isDemo && dropoff.isDemo
         copy(
             pickup = place,
+            pickupLabel = null,
             rider = riderForMode(newDemoMode),
             pickupDistanceMeters = null,
             dropoffDistanceMeters = null,
@@ -103,6 +111,7 @@ object RideSessionRepository {
         val newDemoMode = place.isDemo && pickup.isDemo
         copy(
             dropoff = place,
+            dropoffLabel = null,
             rider = riderForMode(newDemoMode),
             pickupDistanceMeters = null,
             dropoffDistanceMeters = null,
@@ -278,6 +287,45 @@ object RideSessionRepository {
     /** Sets the info [message], clearing any error so the two never coexist. */
     fun setMessage(message: String?) = update { copy(message = message, error = null) }
 
+    /**
+     * Applies an auto-detected ride whose distances are already known
+     * (inDrive's own screen numbers and/or a routed pickup leg) because
+     * at least one address could not be geocoded. Either [Place] may be
+     * null; the screen-read [pickupLabel]/[dropoffLabel] are kept for
+     * display instead of invented coordinates. Bumps the generation so
+     * any in-flight manual calculation cannot overwrite this result,
+     * and total is pickup + ride whenever both legs are known.
+     */
+    fun setAutoDetected(
+        pickup: Place?,
+        dropoff: Place?,
+        pickupLabel: String?,
+        dropoffLabel: String?,
+        pickupMeters: Double?,
+        dropoffMeters: Double?,
+        message: String
+    ) = update {
+        copy(
+            pickup = pickup,
+            dropoff = dropoff,
+            pickupLabel = pickupLabel,
+            dropoffLabel = dropoffLabel,
+            pickupDistanceMeters = pickupMeters,
+            dropoffDistanceMeters = dropoffMeters,
+            totalDistanceMeters = if (pickupMeters != null && dropoffMeters != null) {
+                pickupMeters + dropoffMeters
+            } else {
+                null
+            },
+            routePoints = emptyList(),
+            demoMode = false,
+            isCalculating = false,
+            error = null,
+            message = message,
+            generation = generation + 1
+        )
+    }
+
     fun setDemoMode(enabled: Boolean) = update {
         copy(
             demoMode = enabled,
@@ -302,6 +350,8 @@ object RideSessionRepository {
             copy(
                 pickup = null,
                 dropoff = null,
+                pickupLabel = null,
+                dropoffLabel = null,
                 rider = null,
                 pickupDistanceMeters = null,
                 dropoffDistanceMeters = null,

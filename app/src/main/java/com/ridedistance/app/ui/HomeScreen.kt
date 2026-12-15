@@ -297,9 +297,11 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                         shape = RoundedCornerShape(16.dp)
                     ) { Text("Open map & calculator") }
 
-                    if (session.pickup != null || session.dropoff != null) {
-                        Text("Pickup: ${session.pickup?.displayName ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text("Drop-off: ${session.dropoff?.displayName ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    if (session.pickup != null || session.dropoff != null ||
+                        session.pickupLabel != null || session.dropoffLabel != null
+                    ) {
+                        Text("Pickup: ${session.pickup?.displayName ?: session.pickupLabel ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        Text("Drop-off: ${session.dropoff?.displayName ?: session.dropoffLabel ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                         Text("Total: ${FormatUtils.formatDistance(session.totalDistanceMeters, distanceFormat)}", fontWeight = FontWeight.Bold)
                     }
                 }

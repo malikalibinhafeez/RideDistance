@@ -10,10 +10,15 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.ridedistance.app.capture.OCRManager
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
+import com.ridedistance.app.data.SettingsRepository
 import com.ridedistance.app.data.model.Coordinate
+import com.ridedistance.app.data.model.Place
 import com.ridedistance.app.location.AppLocationManager
+import com.ridedistance.app.location.LocationResult
 import com.ridedistance.app.maps.GeocodingManager
 import com.ridedistance.app.routing.CalculationCoordinator
+import com.ridedistance.app.routing.RoutingManager
+import com.ridedistance.app.utils.PermissionHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,42 +125,69 @@ class RideAutoDetectService : AccessibilityService() {
         // A newer ride wins over an older auto-detect still resolving.
         detectJob?.cancel()
         detectJob = scope.launch {
-            resolveAndCalculate(key, pickupText, dropoffText)
+            resolveAndCalculate(key, pickupText, dropoffText, lines)
         }
     }
 
-    private suspend fun resolveAndCalculate(key: String, pickupText: String, dropoffText: String) {
+    /**
+     * Layered resolution, because real inDrive addresses often do not
+     * geocode as written and some drop-off roads are not in
+     * OpenStreetMap under inDrive's name at all:
+     * 1. Both addresses geocode (query-variant chain) -> normal routed
+     *    calculation, unchanged.
+     * 2. Otherwise, if inDrive's own ride distance is on screen
+     *    ("2,6 km" by the B pin), use it for the ride leg. The pickup
+     *    leg is routed rider -> pickup when the pickup geocoded and a
+     *    fresh GPS fix exists, else inDrive's pickup token ("558 m").
+     * 3. Only when neither works do we say we could not match, instead
+     *    of inventing a number.
+     */
+    private suspend fun resolveAndCalculate(
+        key: String,
+        pickupText: String,
+        dropoffText: String,
+        lines: List<String>
+    ) {
+        // If the rider edits the ride manually while this resolves, the
+        // generation moves on and this result must not overwrite theirs.
+        val generationAtStart = RideSessionRepository.currentGeneration
+        val screen = ScreenDistanceParser.parse(lines)
+
         // Bias geocoding toward the rider when we have a fresh fix, so
-        // same-named places resolve in the rider's city. The pickup
-        // distance itself is computed by CalculationCoordinator with
-        // its own fresh fix and staleness rules; without a fix it still
-        // calculates pickup -> drop-off and says why the pickup leg is
-        // missing instead of inventing a number.
+        // same-named places resolve in the rider's city.
         val rider = RideSessionRepository.session.value.rider
         val near = if (rider != null && AppLocationManager.isFresh(rider)) {
             Coordinate(rider.latitude, rider.longitude)
         } else {
             null
         }
-        val pickup = try {
-            GeocodingManager.search(pickupText, limit = 5, near = near).firstOrNull()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        val dropoff = try {
-            GeocodingManager.search(dropoffText, limit = 5, near = near).firstOrNull()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
+        val pickup = GeocodingManager.searchBest(pickupText, near = near)
+        val dropoff = GeocodingManager.searchBest(dropoffText, near = near)
 
         if (!OverlayStatusRepository.isRunning.value) return
-        if (pickup == null || dropoff == null) {
+        if (RideSessionRepository.currentGeneration != generationAtStart) return
+
+        if (pickup != null && dropoff != null) {
+            lastKey = key
+            lastSeenAtMs = System.currentTimeMillis()
+            RideSessionRepository.setPickup(pickup)
+            RideSessionRepository.setDropoff(dropoff)
+            RideSessionRepository.setMessage("Auto-detected ride from inDrive.")
+            OverlayStatusRepository.requestExpand()
+            // Same path as CaptureReview confirm. If a manual calculation
+            // is still running, the coordinator queues this as
+            // newest-wins and the generation guard discards the older
+            // result.
+            CalculationCoordinator.calculate(applicationContext)
+            return
+        }
+
+        val rideMeters = screen.rideMeters
+        if (rideMeters == null) {
             // Tell the rider instead of failing silently, but do not
             // clear an existing result: setMessage keeps distances.
+            // lastKey is deliberately not set, so a later screen update
+            // (or the throttle expiring) can retry this ride.
             RideSessionRepository.setMessage(
                 "Auto-detect saw a ride but could not match its addresses. " +
                     "Use Capture or Manual Edit."
@@ -164,16 +196,69 @@ class RideAutoDetectService : AccessibilityService() {
             return
         }
 
+        // Ride leg from inDrive's screen. Pickup leg: routed when we
+        // have a geocoded pickup and a fresh fix, else the screen's
+        // pickup token, else left blank with the reason in the message.
+        var pickupMeters: Double? = null
+        var pickupRouted = false
+        if (pickup != null) {
+            pickupMeters = routedPickupMeters(pickup)
+            pickupRouted = pickupMeters != null
+        }
+        if (pickupMeters == null) pickupMeters = screen.pickupMeters
+
+        if (!OverlayStatusRepository.isRunning.value) return
+        if (RideSessionRepository.currentGeneration != generationAtStart) return
+
+        // Success: remember the key so later content-change events for
+        // this same ride do not overwrite the result with a retry or a
+        // failure message.
         lastKey = key
         lastSeenAtMs = System.currentTimeMillis()
-        RideSessionRepository.setPickup(pickup)
-        RideSessionRepository.setDropoff(dropoff)
-        RideSessionRepository.setMessage("Auto-detected ride from inDrive.")
+        val message = when {
+            pickupMeters == null ->
+                "Auto-detected from inDrive. Ride distance is inDrive's; " +
+                    "pickup distance needs GPS or a matched pickup address."
+            pickupRouted ->
+                "Auto-detected from inDrive (ride distance from inDrive screen)."
+            else ->
+                "Auto-detected from inDrive (distances from inDrive screen)."
+        }
+        RideSessionRepository.setAutoDetected(
+            pickup = pickup,
+            dropoff = dropoff,
+            pickupLabel = pickupText,
+            dropoffLabel = dropoffText,
+            pickupMeters = pickupMeters,
+            dropoffMeters = rideMeters,
+            message = message
+        )
         OverlayStatusRepository.requestExpand()
-        // Same path as CaptureReview confirm. If a manual calculation is
-        // still running, the coordinator queues this as newest-wins and
-        // the generation guard discards the older result.
-        CalculationCoordinator.calculate(applicationContext)
+    }
+
+    /**
+     * Road distance rider -> [pickup], or null when there is no fresh
+     * GPS fix (same freshness rules as CalculationCoordinator) or
+     * routing fails. Never fabricates a leg from a stale position.
+     */
+    private suspend fun routedPickupMeters(pickup: Place): Double? {
+        if (!SettingsRepository.isGpsEnabled()) return null
+        if (!PermissionHelper.hasLocationPermission(applicationContext)) return null
+        val fix = when (val result = AppLocationManager.currentFix(applicationContext)) {
+            is LocationResult.Success -> result.fix
+            is LocationResult.Failure -> return null
+        }
+        if (!AppLocationManager.isFresh(fix)) return null
+        return try {
+            RoutingManager.route(
+                Coordinate(fix.latitude, fix.longitude),
+                Coordinate(pickup.latitude, pickup.longitude)
+            ).distanceMeters
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**

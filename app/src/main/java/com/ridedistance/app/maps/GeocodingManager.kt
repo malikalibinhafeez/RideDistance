@@ -1,6 +1,7 @@
 package com.ridedistance.app.maps
 
 import com.google.gson.annotations.SerializedName
+import com.ridedistance.app.autodetect.AddressQueryVariants
 import com.ridedistance.app.data.SettingsRepository
 import com.ridedistance.app.data.model.Coordinate
 import com.ridedistance.app.data.model.Place
@@ -64,6 +65,9 @@ object GeocodingManager {
     private val apiCache = mutableMapOf<String, NominatimApi>()
     private val searchCache = mutableMapOf<String, List<Place>>()
     private val reverseCache = mutableMapOf<String, Place?>()
+    // Successful searchBest resolutions by normalized original address,
+    // so a repeated ride screen costs no requests at all.
+    private val bestCache = mutableMapOf<String, Place>()
 
     private fun api(base: String): NominatimApi = apiCache.getOrPut(base) {
         Retrofit.Builder()
@@ -132,6 +136,65 @@ object GeocodingManager {
         }
     }
 
+    /**
+     * Resolves one address the way auto-detect needs: tries the query
+     * variants from [AddressQueryVariants] in order (original, cleaned,
+     * shortened) through the same throttled/cached [search] path,
+     * stopping at the first variant with a usable result. When [near]
+     * is known, the nearest result wins and anything implausibly far
+     * (>60 km) is rejected rather than trusted — a same-named place in
+     * another city is a wrong answer, not a fallback. Returns null
+     * when nothing resolves; the caller decides what to show then.
+     */
+    suspend fun searchBest(query: String, near: Coordinate? = null): Place? {
+        val cacheKey = query.lowercase(Locale.US).replace(Regex("\\s+"), " ").trim() +
+            "|" + (near?.let {
+                String.format(Locale.US, "%.1f,%.1f", it.latitude, it.longitude)
+            } ?: "")
+        synchronized(bestCache) { bestCache[cacheKey]?.let { return it } }
+
+        for (variant in AddressQueryVariants.generate(query)) {
+            val results = try {
+                search(variant, limit = 5, near = near)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Rate-limited/blocked/offline: more variants would only
+                // make it worse. Give up on this address for now.
+                return null
+            }
+            val usable = if (near == null) {
+                results
+            } else {
+                results.filter { distanceMeters(near, it) <= MAX_NEAR_METERS }
+            }
+            val best = if (near == null) {
+                usable.firstOrNull()
+            } else {
+                usable.minByOrNull { distanceMeters(near, it) }
+            }
+            if (best != null) {
+                synchronized(bestCache) {
+                    if (bestCache.size >= MAX_CACHE_ENTRIES) bestCache.clear()
+                    bestCache[cacheKey] = best
+                }
+                return best
+            }
+        }
+        return null
+    }
+
+    private fun distanceMeters(from: Coordinate, place: Place): Double {
+        val earthRadius = 6_371_000.0
+        val dLat = Math.toRadians(place.latitude - from.latitude)
+        val dLon = Math.toRadians(place.longitude - from.longitude)
+        val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(Math.toRadians(from.latitude)) *
+            Math.cos(Math.toRadians(place.latitude)) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2)
+        return 2 * earthRadius * Math.asin(Math.sqrt(a))
+    }
+
     suspend fun reverse(point: Coordinate): Place? = withContext(Dispatchers.IO) {
         val base = SettingsRepository.getGeocodingBaseUrl()
         // ~1 m rounding: repeat taps on the same spot reuse the cached name.
@@ -192,6 +255,7 @@ object GeocodingManager {
 
     private const val MIN_REQUEST_INTERVAL_MS = 1_100L
     private const val MAX_CACHE_ENTRIES = 100
+    private const val MAX_NEAR_METERS = 60_000.0
 
     class GeocodingException(message: String) : IllegalStateException(message)
 }
