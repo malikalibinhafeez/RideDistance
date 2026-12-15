@@ -15,6 +15,10 @@
 *.jks
 *.keystore
 keystore.properties
+# The public CI debug keystore lives base64-encoded in ci/debug.p12.b64
+# (password "android", debug builds only) so CI debug APKs share one
+# signature and update in place; the decoded file stays ignored.
+/ci/debug.p12
 
 # APKs are distributed through GitHub Releases, not the source repo.
 /dist/

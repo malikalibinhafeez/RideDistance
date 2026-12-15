@@ -28,6 +28,26 @@ android {
     }
 
     signingConfigs {
+        // Fixed, public debug keystore (password "android", like every Android
+        // debug key) so CI-built debug APKs always share one signature and
+        // install over each other. Without this, each CI runner generates a
+        // fresh debug key and every update fails with a signature conflict.
+        // NEVER use this for release builds.
+        getByName("debug") {
+            // Keystore is stored base64-encoded in the repo (ci/debug.p12.b64)
+            // and materialized here so every machine/CI runner signs debug
+            // builds with the exact same key.
+            val debugKeystore = rootProject.file("ci/debug.p12")
+            if (!debugKeystore.exists()) {
+                val encoded = rootProject.file("ci/debug.p12.b64").readText()
+                debugKeystore.writeBytes(java.util.Base64.getMimeDecoder().decode(encoded))
+            }
+            storeFile = debugKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            storeType = "PKCS12"
+        }
         if (keystorePropertiesFile.exists()) {
             create("release") {
                 storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
