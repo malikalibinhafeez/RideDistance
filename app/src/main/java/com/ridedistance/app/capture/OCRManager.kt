@@ -40,17 +40,72 @@ object OCRManager {
         "^\\s*(?:from|pick[\\s-]*up)\\s*[:\\-]?\\s*(.+?)\\s+(?:to|towards|→)\\s+(.+?)\\s*$",
         RegexOption.IGNORE_CASE
     )
+    // Arrow-only route line with no labels: "Liberty Market -> DHA Phase 5".
+    private val arrowRouteRegex = Regex("^\\s*(.+?)\\s*(?:->|→|=>)\\s*(.+?)\\s*$")
+    // Labels that are also ordinary English words: only a label when
+    // followed by punctuation, so "End of road ahead" / "Drop your pin"
+    // never fire. ("from"/"to" at line start are route conventions and
+    // stay usable without punctuation; see isUsablePosition.)
+    private val punctuationRequiredLabels = setOf("drop", "end")
+    // Fare / ETA / distance-duration lines are never place names:
+    // "PKR 450", "Rs. 300", "5 km away", "ETA 4 min", "Total fare 450".
+    private val fareEtaRegexes = listOf(
+        Regex(
+            "\\b(?:pkr|rs\\.?)\\s*\\d|\\d+\\s*(?:pkr|rs\\.?)\\b|\\b(?:fare|eta)\\b",
+            RegexOption.IGNORE_CASE
+        ),
+        Regex(
+            "\\b\\d+(?:\\.\\d+)?\\s*(?:km|kilomet(?:er|re)s?|mins?|minutes?|hrs?|hours?)\\b",
+            RegexOption.IGNORE_CASE
+        ),
+        Regex("\\b(?:arriving|reaching)\\s+in\\b", RegexOption.IGNORE_CASE)
+    )
 
+    /**
+     * Takes ownership of [bitmap]: the caller must not recycle or reuse it.
+     * The bitmap is recycled and the recognizer closed from the ML Kit
+     * task's completion listener, so cleanup is gated on the task actually
+     * finishing — never on coroutine cancellation, which can fire while
+     * ML Kit is still reading the bitmap (use-after-recycle).
+     */
     suspend fun recognize(bitmap: Bitmap): OcrResult = withContext(Dispatchers.Default) {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        try {
-            val visionImage = InputImage.fromBitmap(bitmap, 0)
-            val recognized = recognizer.process(visionImage).await()
+        val task = try {
+            recognizer.process(InputImage.fromBitmap(bitmap, 0))
+        } catch (e: Exception) {
+            // No task was created, so nothing else will clean up.
+            try {
+                recognizer.close()
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+            throw e
+        }
+        task.addOnCompleteListener {
+            try {
+                recognizer.close()
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }
+        // If this coroutine is cancelled, await() throws but the listener
+        // above still runs when ML Kit finishes, so cleanup stays safe.
+        val recognized = task.await()
+        run {
+            // Reading order top-to-bottom (then left-to-right), not ML Kit
+            // block order, so "next line" heuristics see the visual layout.
+            // No distinct(): a repeated line can be a real second address,
+            // and candidate de-duplication happens later by normalized text.
             val lines = recognized.textBlocks
-                .flatMap { block -> block.lines.map { it.text.trim() } }
-                .map { it.replace('\u00A0', ' ').trim() }
+                .flatMap { block -> block.lines }
+                .sortedWith(
+                    compareBy(
+                        { it.boundingBox?.top ?: Int.MAX_VALUE },
+                        { it.boundingBox?.left ?: Int.MAX_VALUE }
+                    )
+                )
+                .map { it.text.replace('\u00A0', ' ').trim() }
                 .filter { it.isNotEmpty() }
-                .distinct()
 
             val taggedPickup = mutableListOf<ScoredCandidate>()
             val taggedDropoff = mutableListOf<ScoredCandidate>()
@@ -70,6 +125,29 @@ object OCRManager {
                         taggedDropoff.add(ScoredCandidate(toValue, score(toValue)))
                     }
                     return@forEachIndexed
+                }
+
+                // Arrow-only route line: "Liberty Market -> DHA Phase 5".
+                // Both sides must look like places (not a bare label such
+                // as "Pickup -> ...", which the label path below handles,
+                // and not fare/ETA text) before splitting on the arrow.
+                val arrowPair = arrowRouteRegex.find(line)
+                if (arrowPair != null) {
+                    val left = stripConnector(
+                        arrowPair.groupValues[1].trim().trim(':', '-', '=', ',')
+                    )
+                    val right = stripConnector(
+                        arrowPair.groupValues[2].trim().trim(':', '-', '=', ',')
+                    )
+                    if (isMeaningfulValue(left) && isMeaningfulValue(right) &&
+                        !right.contains("->") && !right.contains('→') &&
+                        score(left) + score(right) >= 3
+                    ) {
+                        taggedPickup.add(ScoredCandidate(left, score(left)))
+                        taggedDropoff.add(ScoredCandidate(right, score(right)))
+                        return@forEachIndexed
+                    }
+                    // Not a plausible route line: fall through to labels.
                 }
 
                 val lower = line.lowercase(Locale.US)
@@ -95,7 +173,7 @@ object OCRManager {
                 }
                 if (pickupMatch == null && dropoffMatch == null) {
                     val candidateScore = score(line)
-                    if (candidateScore >= 2 && line.length >= 5) {
+                    if (candidateScore >= 2 && line.length >= 5 && !isFareOrEtaLike(line)) {
                         generic.add(ScoredCandidate(line, candidateScore))
                     }
                 }
@@ -108,8 +186,34 @@ object OCRManager {
                 .take(10)
                 .map { it.text }
 
-            val bestPickup = taggedPickup.sortedByDescending { it.score }.firstOrNull()?.text
-            val bestDropoff = taggedDropoff.sortedByDescending { it.score }.firstOrNull()?.text
+            // The same text must never be both pickup and drop-off: pick
+            // the highest-scoring pair whose normalized texts differ, so
+            // the chosen pickup is excluded from drop-off candidates and
+            // vice versa (whichever side has the better alternative wins).
+            val sortedPickup = taggedPickup.sortedByDescending { it.score }
+            val sortedDropoff = taggedDropoff.sortedByDescending { it.score }
+            var bestPickup: String? = null
+            var bestDropoff: String? = null
+            var bestPairScore = Int.MIN_VALUE
+            for (pickup in sortedPickup) {
+                for (dropoff in sortedDropoff) {
+                    if (normalize(pickup.text) == normalize(dropoff.text)) continue
+                    val pairScore = pickup.score + dropoff.score
+                    if (pairScore > bestPairScore) {
+                        bestPairScore = pairScore
+                        bestPickup = pickup.text
+                        bestDropoff = dropoff.text
+                    }
+                }
+            }
+            if (bestPickup == null && bestDropoff == null) {
+                // No differing pair exists (one side empty, or both sides
+                // only contain the same text): keep at most one side.
+                bestPickup = sortedPickup.firstOrNull()?.text
+                if (bestPickup == null) {
+                    bestDropoff = sortedDropoff.firstOrNull()?.text
+                }
+            }
             val note = when {
                 bestPickup == null && bestDropoff == null ->
                     "Location not detected. Please select manually."
@@ -125,8 +229,6 @@ object OCRManager {
                 dropoffGuess = bestDropoff,
                 confidenceNote = note
             )
-        } finally {
-            recognizer.close()
         }
     }
 
@@ -140,7 +242,7 @@ object OCRManager {
         val cutAt = if (otherMatch != null && otherMatch.start > match.end) otherMatch.start else originalLine.length
         val after = originalLine.substring(match.end, cutAt)
             .trim()
-            .trimStart(':', '-', '=', ',', '→')
+            .trimStart(':', '-', '=', ',', '→', '>', '»')
             .trim()
         val cleanedAfter = stripConnector(after)
         if (isMeaningfulValue(cleanedAfter)) return cleanedAfter
@@ -148,6 +250,11 @@ object OCRManager {
         val nextRaw = lines.getOrNull(index + 1)?.trim() ?: return null
         val next = stripConnector(nextRaw)
         if (!isMeaningfulValue(next)) return null
+        // A bare label line gives no evidence the following line is its
+        // value, so require the next line to look like a place on its
+        // own (place hint / number / length) and never accept fare or
+        // ETA lines ("PKR 450", "5 km", "ETA 4 min") as an address.
+        if (isFareOrEtaLike(next) || score(next) < 2) return null
         val nextLower = nextRaw.lowercase(Locale.US)
         if (findLabel(nextLower, pickupLabels) != null || findLabel(nextLower, dropoffLabels) != null) {
             return null
@@ -194,21 +301,35 @@ object OCRManager {
     }
 
     private fun isUsablePosition(lower: String, label: String, start: Int, end: Int): Boolean {
-        if (label !in ambiguousShortLabels) return true
-        // "to" and "from" are only labels when they start the line or are
-        // followed by punctuation. This prevents "Town", "Garden" and
-        // ordinary sentences from being treated as ride labels.
-        if (start == 0) return true
-        return when (lower.getOrNull(end)) {
+        // A label is only a label at the start of the line or when
+        // followed by punctuation (colon/dash/...). This stops ordinary
+        // sentences over-firing, e.g. "Your destination is 5 km away"
+        // (destination mid-line, followed by a space) is not a label.
+        val followedByPunctuation = when (lower.drop(end).trimStart().firstOrNull()) {
             ':', '-', '=', '→', '»' -> true
             else -> false
         }
+        if (followedByPunctuation) return true
+        // "drop"/"end" are ordinary words ("End of road ahead"): without
+        // punctuation they are never labels, even at line start.
+        if (label in punctuationRequiredLabels) return false
+        if (label in ambiguousShortLabels) {
+            // "from"/"to" only as route phrasing at the very start.
+            return start == 0
+        }
+        // Other labels ("pickup", "destination", ...) at line start,
+        // allowing leading bullets/symbols such as "• Pickup ...".
+        return lower.substring(0, start).none { it.isLetterOrDigit() }
     }
+
+    private fun isFareOrEtaLike(value: String): Boolean =
+        fareEtaRegexes.any { it.containsMatchIn(value) }
 
     private fun isMeaningfulValue(value: String): Boolean {
         val trimmed = value.trim()
         if (trimmed.length < 4) return false
         if (trimmed.none { it.isLetter() }) return false
+        if (isFareOrEtaLike(trimmed)) return false
         val normalized = normalize(trimmed)
         if (normalized in labelWords) return false
         return true

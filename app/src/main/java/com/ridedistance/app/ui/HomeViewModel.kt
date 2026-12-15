@@ -17,7 +17,11 @@ import kotlinx.coroutines.launch
 
 data class PermissionSnapshot(
     val overlay: Boolean = false,
+    /** Any location permission (fine or coarse); kept for existing checks. */
     val location: Boolean = false,
+    /** Fine vs coarse distinction so coarse-only is not shown as "Ready". */
+    val locationPermission: PermissionHelper.LocationPermission =
+        PermissionHelper.LocationPermission.NONE,
     val notifications: Boolean = false
 )
 
@@ -32,6 +36,7 @@ class HomeViewModel : ViewModel() {
         _permissions.value = PermissionSnapshot(
             overlay = PermissionHelper.hasOverlayPermission(context),
             location = PermissionHelper.hasLocationPermission(context),
+            locationPermission = PermissionHelper.locationPermission(context),
             notifications = PermissionHelper.hasNotificationPermission(context)
         )
     }

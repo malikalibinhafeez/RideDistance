@@ -50,11 +50,27 @@ class MainActivity : ComponentActivity() {
     private val mediaProjectionManager: MediaProjectionManager by lazy {
         getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
     }
+    /**
+     * True only while a notification-permission request launched from
+     * [startOverlayFlow] is in flight. The overlay is started from the
+     * permission callback in that case, and never for unrelated permission
+     * requests (location / standalone notification grant).
+     */
+    private var pendingOverlayStart = false
+
     private val permissionsLauncher: ActivityResultLauncher<Array<String>> =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
             homeViewModel.refreshPermissions(this)
             if (results.values.any { !it }) {
                 toast("Some permissions were denied. Manual map selection still works.")
+            }
+            if (pendingOverlayStart) {
+                pendingOverlayStart = false
+                // Start even if notifications were denied: the overlay
+                // itself works without them, only its notification is
+                // hidden. This matches the previous start-anyway behaviour,
+                // just sequenced after the permission dialog.
+                startOverlayNow()
             }
         }
     private val captureLauncher: ActivityResultLauncher<Intent> =
@@ -118,12 +134,17 @@ class MainActivity : ComponentActivity() {
             }
         },
         requestLocationPermission = {
+            pendingOverlayStart = false
             permissionsLauncher.launch(PermissionHelper.LOCATION_PERMISSIONS)
         },
         requestNotificationPermission = {
             val permissions = PermissionHelper.NOTIFICATION_PERMISSIONS
-            if (permissions.isEmpty()) toast("Notification permission is not required on this Android version.")
-            else permissionsLauncher.launch(permissions)
+            if (permissions.isEmpty()) {
+                toast("Notification permission is not required on this Android version.")
+            } else {
+                pendingOverlayStart = false
+                permissionsLauncher.launch(permissions)
+            }
         },
         startOverlay = { startOverlayFlow() },
         stopOverlay = {
@@ -144,8 +165,18 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (!PermissionHelper.hasNotificationPermission(this)) {
+            // Request first and return: starting the foreground service
+            // while the permission dialog is up races it (and the service
+            // notification may be suppressed). The permission callback
+            // starts the overlay because this request is the pending action.
+            pendingOverlayStart = true
             permissionsLauncher.launch(PermissionHelper.NOTIFICATION_PERMISSIONS)
+            return
         }
+        startOverlayNow()
+    }
+
+    private fun startOverlayNow() {
         // The idle overlay runs as a location/specialUse foreground service,
         // so no screen-capture consent is needed just to start it. Consent is
         // requested only when the rider taps Capture.

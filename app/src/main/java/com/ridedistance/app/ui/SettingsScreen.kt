@@ -45,6 +45,9 @@ import com.ridedistance.app.utils.ErrorMessages
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private const val INVALID_URL_MESSAGE =
+    "Enter a valid https:// URL with no spaces, ?query or #fragment."
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
@@ -56,15 +59,17 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
     val ocrEnabled by remember { SettingsRepository.ocrEnabled() }.collectAsStateWithLifecycle(true)
     val gpsEnabled by remember { SettingsRepository.gpsEnabled() }.collectAsStateWithLifecycle(true)
     val routingUrl by remember { SettingsRepository.routingBaseUrl() }
-        .collectAsStateWithLifecycle("https://router.project-osrm.org/")
+        .collectAsStateWithLifecycle(SettingsRepository.DEFAULT_ROUTING_URL)
     val geocodingUrl by remember { SettingsRepository.geocodingBaseUrl() }
-        .collectAsStateWithLifecycle("https://nominatim.openstreetmap.org/")
+        .collectAsStateWithLifecycle(SettingsRepository.DEFAULT_GEOCODING_URL)
 
     // Edit a local copy, otherwise normalize-on-save would rewrite the field
     // after the first character and make typing impossible.
     var urlsEdited by remember { mutableStateOf(false) }
     var routingText by remember { mutableStateOf(routingUrl) }
     var geocodingText by remember { mutableStateOf(geocodingUrl) }
+    var routingError by remember { mutableStateOf<String?>(null) }
+    var geocodingError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(routingUrl) { if (!urlsEdited) routingText = routingUrl }
     LaunchedEffect(geocodingUrl) { if (!urlsEdited) geocodingText = geocodingUrl }
 
@@ -100,7 +105,10 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
             }
 
             SettingsCard(title = "Map") {
-                SettingSlider("Default map zoom", zoom.toString().take(4), 12f..18f, zoom) { value ->
+                SettingSlider(
+                    "Default map zoom", zoom.toString().take(4),
+                    SettingsRepository.MIN_ZOOM..SettingsRepository.MAX_ZOOM, zoom
+                ) { value ->
                     scope.launch { SettingsRepository.setDefaultZoom(value) }
                 }
                 OutlinedButton(onClick = {
@@ -109,10 +117,16 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
             }
 
             SettingsCard(title = "Overlay") {
-                SettingSlider("Overlay opacity", "${(alpha * 100).roundToInt()}%", 0.5f..1f, alpha) { value ->
+                SettingSlider(
+                    "Overlay opacity", "${(alpha * 100).roundToInt()}%",
+                    SettingsRepository.MIN_ALPHA..SettingsRepository.MAX_ALPHA, alpha
+                ) { value ->
                     scope.launch { SettingsRepository.setOverlayAlpha(value) }
                 }
-                SettingSlider("Floating button size", "${bubbleSize.roundToInt()} dp", 48f..80f, bubbleSize) { value ->
+                SettingSlider(
+                    "Floating button size", "${bubbleSize.roundToInt()} dp",
+                    SettingsRepository.MIN_BUBBLE_SIZE_DP..SettingsRepository.MAX_BUBBLE_SIZE_DP, bubbleSize
+                ) { value ->
                     scope.launch { SettingsRepository.setBubbleSizeDp(value) }
                 }
                 Text(
@@ -133,9 +147,14 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
                     onValueChange = {
                         routingText = it
                         urlsEdited = true
+                        routingError = null
                     },
                     label = { Text("OSRM base URL") },
                     singleLine = true,
+                    isError = routingError != null,
+                    supportingText = {
+                        routingError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -143,26 +162,52 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
                     onValueChange = {
                         geocodingText = it
                         urlsEdited = true
+                        geocodingError = null
                     },
                     label = { Text("Geocoding base URL") },
                     singleLine = true,
+                    isError = geocodingError != null,
+                    supportingText = {
+                        geocodingError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
-                        scope.launch {
-                            if (routingText.isBlank()) routingText = "https://router.project-osrm.org/"
-                            if (geocodingText.isBlank()) geocodingText = "https://nominatim.openstreetmap.org/"
-                            SettingsRepository.setRoutingBaseUrl(routingText)
-                            SettingsRepository.setGeocodingBaseUrl(geocodingText)
-                            urlsEdited = false
-                            toast("Service URLs saved.")
+                        // Blank means "use the default", as before. Anything
+                        // else must validate; if either URL is invalid,
+                        // neither is saved.
+                        val routing = SettingsRepository.validateServiceUrl(
+                            routingText.ifBlank { SettingsRepository.DEFAULT_ROUTING_URL }
+                        )
+                        val geocoding = SettingsRepository.validateServiceUrl(
+                            geocodingText.ifBlank { SettingsRepository.DEFAULT_GEOCODING_URL }
+                        )
+                        routingError = if (routing == null) INVALID_URL_MESSAGE else null
+                        geocodingError = if (geocoding == null) INVALID_URL_MESSAGE else null
+                        if (routing == null || geocoding == null) {
+                            toast("Invalid service URL — nothing was saved.")
+                        } else {
+                            scope.launch {
+                                val savedRouting = SettingsRepository.setRoutingBaseUrl(routing)
+                                val savedGeocoding = SettingsRepository.setGeocodingBaseUrl(geocoding)
+                                if (savedRouting && savedGeocoding) {
+                                    routingText = routing
+                                    geocodingText = geocoding
+                                    urlsEdited = false
+                                    toast("Service URLs saved.")
+                                } else {
+                                    toast("Invalid service URL — nothing was saved.")
+                                }
+                            }
                         }
                     }) { Text("Save URLs") }
                     OutlinedButton(onClick = {
                         scope.launch {
-                            routingText = "https://router.project-osrm.org/"
-                            geocodingText = "https://nominatim.openstreetmap.org/"
+                            routingText = SettingsRepository.DEFAULT_ROUTING_URL
+                            geocodingText = SettingsRepository.DEFAULT_GEOCODING_URL
+                            routingError = null
+                            geocodingError = null
                             SettingsRepository.setRoutingBaseUrl(routingText)
                             SettingsRepository.setGeocodingBaseUrl(geocodingText)
                             urlsEdited = false
@@ -171,7 +216,8 @@ fun SettingsScreen(navController: NavController, toast: (String) -> Unit) {
                     }) { Text("Restore defaults") }
                 }
                 Text(
-                    "Change these only if you host or switch providers. Tap Save URLs to apply.",
+                    "Change these only if you host or switch providers. URLs must use https:// " +
+                        "with no ?query or #fragment. Tap Save URLs to apply.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MutedText
                 )

@@ -41,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class OverlayService : Service() {
     companion object {
@@ -85,7 +86,13 @@ class OverlayService : Service() {
     private var overlayView: OverlayViewHost? = null
     private var foregroundStarted = false
     private var layoutParams: WindowManager.LayoutParams? = null
+    // Authoritative overlay position as floats; layoutParams.x/y are the
+    // rounded ints derived from these. Accumulating drag deltas here (not
+    // via per-event toInt() on params) keeps sub-pixel motion.
+    private var overlayX = 24f
+    private var overlayY = 180f
     private var captureInProgress = false
+    private var consentCheckInProgress = false
 
     override fun onCreate() {
         super.onCreate()
@@ -276,7 +283,8 @@ class OverlayService : Service() {
                 alpha = alpha,
                 bubbleSizeDp = bubbleSize,
                 onAction = { handleAction(it) },
-                onDrag = { dx, dy -> moveOverlay(dx, dy) }
+                onDrag = { dx, dy -> moveOverlay(dx, dy) },
+                onDragEnd = { persistOverlayPosition() }
             )
         }
 
@@ -291,8 +299,10 @@ class OverlayService : Service() {
         )
         params.gravity = Gravity.TOP or Gravity.START
         val prefs = getSharedPreferences(PREFS_POSITION, Context.MODE_PRIVATE)
-        params.x = prefs.getInt("x", 24)
-        params.y = prefs.getInt("y", 180)
+        overlayX = prefs.getInt("x", 24).toFloat()
+        overlayY = prefs.getInt("y", 180).toFloat()
+        params.x = overlayX.roundToInt()
+        params.y = overlayY.roundToInt()
 
         try {
             windowManager.addView(view, params)
@@ -316,16 +326,23 @@ class OverlayService : Service() {
     private fun moveOverlay(dx: Float, dy: Float) {
         val params = layoutParams ?: return
         val view = overlayView ?: return
-        params.x += dx.toInt()
-        params.y += dy.toInt()
+        // Accumulate in float; clampPosition() rounds into params.x/y.
+        // No SharedPreferences write here: persisting on every move event
+        // is wasteful — persistOverlayPosition() runs once on drag end.
+        overlayX += dx
+        overlayY += dy
         clampPosition()
         try {
             windowManager.updateViewLayout(view, params)
-            getSharedPreferences(PREFS_POSITION, Context.MODE_PRIVATE).edit()
-                .putInt("x", params.x).putInt("y", params.y).apply()
         } catch (_: Exception) {
             // View was removed during rotation; next clamp restores it.
         }
+    }
+
+    private fun persistOverlayPosition() {
+        val params = layoutParams ?: return
+        getSharedPreferences(PREFS_POSITION, Context.MODE_PRIVATE).edit()
+            .putInt("x", params.x).putInt("y", params.y).apply()
     }
 
     private fun clampPosition() {
@@ -349,8 +366,12 @@ class OverlayService : Service() {
         val estimatedHeight = if (expanded.value) (420f * density).toInt() else (72f * density).toInt()
         val width = maxOf(view.width, estimatedWidth)
         val height = maxOf(view.height, estimatedHeight)
-        params.x = params.x.coerceIn(0, (bounds.width() - width).coerceAtLeast(0))
-        params.y = params.y.coerceIn(0, (bounds.height() - height).coerceAtLeast(0))
+        // Clamp the float position (so a drag past the edge does not build
+        // up hidden overshoot) and derive the int layout params from it.
+        overlayX = overlayX.coerceIn(0f, (bounds.width() - width).coerceAtLeast(0).toFloat())
+        overlayY = overlayY.coerceIn(0f, (bounds.height() - height).coerceAtLeast(0).toFloat())
+        params.x = overlayX.roundToInt()
+        params.y = overlayY.roundToInt()
     }
 
     private fun refreshOverlayLayout() {
@@ -431,14 +452,20 @@ class OverlayService : Service() {
                     return@launch
                 }
                 try {
+                    // OCRManager takes ownership of the bitmap: it recycles
+                    // it (and closes the recognizer) from the ML Kit task's
+                    // completion listener, not here. Recycling in a finally
+                    // block would race a still-running ML Kit task when this
+                    // coroutine is cancelled (e.g. service destroyed), which
+                    // is a use-after-recycle crash inside ML Kit.
                     val result = OCRManager.recognize(bitmap)
                     RideSessionRepository.setOcr(result)
                     RideSessionRepository.setMessage(result.confidenceNote)
                     openCaptureReview()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     RideSessionRepository.setError(ErrorMessages.OCR_FAILED + " " + (e.message ?: ""))
-                } finally {
-                    bitmap.recycle()
                 }
             } finally {
                 overlay?.visibility = View.VISIBLE
@@ -448,6 +475,30 @@ class OverlayService : Service() {
     }
 
     private fun requestCaptureConsent() {
+        // Check OCR is enabled BEFORE asking for one-shot screen-capture
+        // consent, so a disabled setting never burns the rider's consent
+        // (Android 14 allows exactly one virtual display per consent).
+        // isOcrEnabled() is a Flow read, hence the coroutine; the actual
+        // consent request runs only after the check passes.
+        if (consentCheckInProgress) return
+        consentCheckInProgress = true
+        serviceScope.launch {
+            try {
+                if (!SettingsRepository.isOcrEnabled()) {
+                    OverlayStatusRepository.setMessage(ErrorMessages.OCR_DISABLED)
+                    RideSessionRepository.setError(ErrorMessages.OCR_DISABLED)
+                    expanded.value = true
+                    refreshOverlayLayout()
+                    return@launch
+                }
+                showCaptureConsent()
+            } finally {
+                consentCheckInProgress = false
+            }
+        }
+    }
+
+    private fun showCaptureConsent() {
         val intent = Intent(this, CaptureConsentActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }

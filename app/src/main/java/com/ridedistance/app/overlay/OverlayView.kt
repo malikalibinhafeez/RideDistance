@@ -58,6 +58,7 @@ import com.ridedistance.app.ui.DangerRed
 import com.ridedistance.app.ui.MutedText
 import com.ridedistance.app.ui.RideDistanceTheme
 import com.ridedistance.app.utils.FormatUtils
+import kotlinx.coroutines.CancellationException
 
 enum class OverlayAction { TOGGLE, CAPTURE, CALCULATE, MANUAL, MAP, MINIMIZE, CLOSE }
 
@@ -132,7 +133,8 @@ fun OverlayUi(
     alpha: Float,
     bubbleSizeDp: Float,
     onAction: (OverlayAction) -> Unit,
-    onDrag: (Float, Float) -> Unit
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit
 ) {
     RideDistanceTheme {
         if (!expanded) {
@@ -142,7 +144,7 @@ fun OverlayUi(
                     .graphicsLayer { this.alpha = alpha }
                     .clip(CircleShape)
                     .background(AccentGreen)
-                    .dragAndTap(onDrag) { onAction(OverlayAction.TOGGLE) },
+                    .dragAndTap(onDrag, onDragEnd) { onAction(OverlayAction.TOGGLE) },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -160,15 +162,29 @@ fun OverlayUi(
                     .background(CardBackground, RoundedCornerShape(18.dp))
                     .padding(12.dp)
             ) {
+                // The drag/tap area is the title side only, NOT the whole
+                // row: with dragAndTap on the Row, a tap on ✕ also reached
+                // the row gesture and fired MINIMIZE as well as CLOSE.
+                // Now ✕ only closes and the title area only minimizes.
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .dragAndTap(onDrag) { onAction(OverlayAction.MINIMIZE) },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("RideDistance", fontWeight = FontWeight.Bold, color = AccentGreen)
-                    Text("✕", color = MutedText, modifier = Modifier.clickable { onAction(OverlayAction.CLOSE) })
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .dragAndTap(onDrag, onDragEnd) { onAction(OverlayAction.MINIMIZE) }
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text("RideDistance", fontWeight = FontWeight.Bold, color = AccentGreen)
+                    }
+                    Text(
+                        "✕",
+                        color = MutedText,
+                        modifier = Modifier
+                            .clickable { onAction(OverlayAction.CLOSE) }
+                            .padding(6.dp)
+                    )
                 }
 
                 if (session.demoMode) {
@@ -249,28 +265,71 @@ private fun SmallOutlined(text: String, modifier: Modifier, onClick: () -> Unit)
     }
 }
 
-private fun Modifier.dragAndTap(onDrag: (Float, Float) -> Unit, onTap: () -> Unit) = pointerInput(Unit) {
+/**
+ * Drag-or-tap for the bubble and the panel header. Movement below the
+ * system touch slop is a tap; past it, drag deltas are reported as floats
+ * (the service accumulates them, so sub-pixel motion is not truncated).
+ * When the slop is first crossed the full accumulated offset is sent, so
+ * the overlay does not lag behind the finger by the slop distance.
+ * [onDragEnd] fires exactly once after a drag finishes — on release or on
+ * cancellation — so the caller can persist the final position then, and
+ * only then. A cancelled gesture never fires [onTap].
+ *
+ * pointerInput(Unit) on purpose: the callbacks capture the service, and
+ * keying on the lambdas would restart (cancel) the detector whenever a
+ * recomposition creates new lambda instances, possibly mid-drag.
+ */
+private fun Modifier.dragAndTap(
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onTap: () -> Unit
+) = pointerInput(Unit) {
+    val touchSlop = viewConfiguration.touchSlop
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
+        val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Initial)
         var total = Offset.Zero
-        var moved = false
-        var stillPressed = true
-        while (stillPressed) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { it.id == down.id }
-            if (change == null) {
-                stillPressed = false
-                continue
+        var dragging = false
+        var canceled = false
+        var dragEndFired = false
+        fun finishDrag() {
+            if (dragging && !dragEndFired) {
+                dragEndFired = true
+                onDragEnd()
             }
-            val delta = change.position - change.previousPosition
-            total += delta
-            if (!moved && total.getDistance() > 6f) moved = true
-            if (moved) {
-                onDrag(delta.x, delta.y)
-                change.consume()
-            }
-            stillPressed = event.changes.any { it.pressed }
         }
-        if (!moved) onTap()
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null) {
+                    // Pointer vanished without an up: treat as cancellation.
+                    canceled = true
+                    break
+                }
+                if (event.changes.any { it.id != down.id && it.pressed }) {
+                    // A second finger landed: not a tap, stop dragging.
+                    canceled = true
+                    break
+                }
+                val delta = change.position - change.previousPosition
+                total += delta
+                if (!dragging && total.getDistance() > touchSlop) {
+                    dragging = true
+                    onDrag(total.x, total.y)
+                } else if (dragging && delta != Offset.Zero) {
+                    onDrag(delta.x, delta.y)
+                }
+                if (dragging) change.consume()
+                if (!change.pressed) break
+            }
+        } catch (e: CancellationException) {
+            // System/parent cancelled the gesture (e.g. ACTION_CANCEL,
+            // window losing the touch stream). Persist a drag in progress,
+            // but never report it as a tap.
+            finishDrag()
+            throw e
+        }
+        finishDrag()
+        if (!dragging && !canceled) onTap()
     }
 }

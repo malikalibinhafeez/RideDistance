@@ -38,6 +38,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are serialized at ~1 per second for their whole duration, and map search
   runs on explicit submit instead of autocomplete. A calculation now uses a
   single combined OSRM request (rider → pickup → drop-off) with throttling.
+- Floating bubble crash on attach (`ViewTreeLifecycleOwner not found`):
+  lifecycle/view-model/saved-state owners are now set on the overlay root
+  view as well as the ComposeView, so the bubble actually appears.
+- Start/Stop Overlay buttons are always tappable, stopping resets the
+  status flags, and overlay-start failures show a message instead of
+  crashing.
+- Search/geocode races: stale results can no longer overwrite newer ones in
+  map and capture-review search; confirm cannot double-fire.
+- A calculation in flight can no longer land on a new/cleared ride
+  (generation guard), calculations time out after 45 s instead of hanging,
+  clearing a ride also clears pending OCR, demo mode no longer reuses the
+  old real GPS rider, and errors clear stale distances.
+- Approximate-only location permission is shown as such on Home instead of
+  "GPS ready"; the notification-permission dialog no longer races overlay
+  start; capture consent survives rotation and is not requested when OCR is
+  disabled; the captured bitmap is recycled only after ML Kit finishes.
+- OCR heuristics: lines are read top-to-bottom, same-area pickup/drop-off
+  are kept, fare/ETA lines are not mistaken for addresses, labels must
+  start a line or carry punctuation, and "A → B" lines split into
+  pickup/drop-off.
+- Overlay drag: smooth float movement with a touch-slop threshold, position
+  saved once on drag end, no tap on cancelled gestures, and the ✕ no longer
+  double-fires with the header.
+- Settings survive a corrupted DataStore file (defaults instead of crash),
+  zoom/opacity/bubble values are clamped, and custom service URLs must be
+  valid https URLs or they are rejected with an on-screen error.
 
 ## [1.0.0] - 2026-12-15
 

@@ -28,6 +28,21 @@ object PermissionHelper {
 
     fun hasLocationPermission(context: Context): Boolean = hasFineLocation(context) || hasCoarseLocation(context)
 
+    /**
+     * Fine vs coarse kept distinct for UI: coarse-only ("approximate")
+     * location is enough to claim the location foreground-service type
+     * (see [hasLocationPermission], whose semantics are unchanged), but it
+     * is not precise enough to present as fully "Ready" for pickup
+     * distances.
+     */
+    enum class LocationPermission { NONE, APPROXIMATE_ONLY, PRECISE }
+
+    fun locationPermission(context: Context): LocationPermission = when {
+        hasFineLocation(context) -> LocationPermission.PRECISE
+        hasCoarseLocation(context) -> LocationPermission.APPROXIMATE_ONLY
+        else -> LocationPermission.NONE
+    }
+
     fun hasNotificationPermission(context: Context): Boolean =
         NOTIFICATION_PERMISSIONS.isEmpty() || NOTIFICATION_PERMISSIONS.all { granted(context, it) }
 

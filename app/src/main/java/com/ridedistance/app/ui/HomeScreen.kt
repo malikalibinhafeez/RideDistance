@@ -102,7 +102,31 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Status", style = MaterialTheme.typography.titleLarge)
-                    StatusRow("GPS permission", permissions.location)
+                    // Coarse-only location must not read as "Ready": precise
+                    // location is what makes pickup distances trustworthy.
+                    StatusRow(
+                        label = "GPS permission",
+                        granted = permissions.locationPermission ==
+                            PermissionHelper.LocationPermission.PRECISE,
+                        readyText = "Ready",
+                        neededText = if (permissions.locationPermission ==
+                            PermissionHelper.LocationPermission.APPROXIMATE_ONLY
+                        ) {
+                            "Approximate only"
+                        } else {
+                            "Needed"
+                        }
+                    )
+                    if (permissions.locationPermission ==
+                        PermissionHelper.LocationPermission.APPROXIMATE_ONLY
+                    ) {
+                        Text(
+                            "Only approximate location is allowed. Grant precise " +
+                                "location for accurate pickup distances.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WarningAmber
+                        )
+                    }
                     StatusRow("Overlay permission", permissions.overlay)
                     StatusRow("Notifications", permissions.notifications)
                     StatusRow(
@@ -122,8 +146,15 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { viewModel.refreshGps(context) }) { Text("Refresh GPS") }
-                        if (!permissions.location) {
-                            TextButton(onClick = actions.requestLocationPermission) { Text("Grant location") }
+                        if (permissions.locationPermission !=
+                            PermissionHelper.LocationPermission.PRECISE
+                        ) {
+                            TextButton(onClick = actions.requestLocationPermission) {
+                                Text(
+                                    if (permissions.location) "Grant precise location"
+                                    else "Grant location"
+                                )
+                            }
                         }
                         if (!permissions.notifications) {
                             TextButton(onClick = actions.requestNotificationPermission) { Text("Grant notifications") }
