@@ -208,4 +208,7 @@ numbers are invented.
   settings to reduce this.
 - Route geometry is the OSRM driving profile; it is not a bike-specific or traffic-aware
   route.
-- The arm64 test APK is signed with a debug key; do not publish it as a production release.
+
+## License
+
+[MIT](LICENSE) © 2026 Malik Ali Bin Hafeez
