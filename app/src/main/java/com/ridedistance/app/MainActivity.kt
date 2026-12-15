@@ -39,14 +39,11 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class MainActivity : ComponentActivity() {
     companion object {
-        const val EXTRA_REQUEST_CAPTURE = "request_capture"
         const val EXTRA_ROUTE = "route"
-        private const val KEY_START_AFTER_CAPTURE = "start_after_capture"
-    }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean(KEY_START_AFTER_CAPTURE, startAfterCapture)
+        // MainActivity is exported (launcher), so intent extras are
+        // untrusted: only these known destinations may be navigated to.
+        private val ALLOWED_ROUTES = setOf("home", "settings", "map")
     }
 
     private val homeViewModel: HomeViewModel by viewModels()
@@ -66,11 +63,9 @@ class MainActivity : ComponentActivity() {
         }
 
     private val routeRequest = MutableStateFlow<String?>(null)
-    private var startAfterCapture = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        startAfterCapture = savedInstanceState?.getBoolean(KEY_START_AFTER_CAPTURE) ?: false
         setContent {
             RideDistanceTheme {
                 MainScreen(
@@ -98,13 +93,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_REQUEST_CAPTURE, false) == true) {
-            intent.removeExtra(EXTRA_REQUEST_CAPTURE)
-            requestScreenCapture()
-        }
+        // No capture extra is honoured here: any app could otherwise pop the
+        // MediaProjection consent dialog. Capture starts only from in-app UI
+        // or the overlay. Route extras are whitelisted before navigation.
         intent?.getStringExtra(EXTRA_ROUTE)?.let { route ->
             intent.removeExtra(EXTRA_ROUTE)
-            routeRequest.value = route
+            if (route in ALLOWED_ROUTES) {
+                routeRequest.value = route
+            }
         }
     }
 
@@ -148,17 +144,9 @@ class MainActivity : ComponentActivity() {
         if (!PermissionHelper.hasNotificationPermission(this)) {
             permissionsLauncher.launch(PermissionHelper.NOTIFICATION_PERMISSIONS)
         }
-        // Android 14+ only lets the overlay run as a location service when
-        // location permission is granted. Without it, the service needs a
-        // one-time screen-capture consent to start as a mediaProjection service.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            !PermissionHelper.hasLocationPermission(this)
-        ) {
-            startAfterCapture = true
-            toast("Android 14 needs one-time screen access to start the overlay without location permission.")
-            requestScreenCapture()
-            return
-        }
+        // The idle overlay runs as a location/specialUse foreground service,
+        // so no screen-capture consent is needed just to start it. Consent is
+        // requested only when the rider taps Capture.
         OverlayService.start(this)
         toast("Overlay started. Open inDrive and tap the floating button.")
     }
@@ -174,17 +162,8 @@ class MainActivity : ComponentActivity() {
     private fun handleCaptureResult(resultCode: Int, data: Intent?) {
         if (resultCode == Activity.RESULT_OK && data != null) {
             OverlayService.start(this)
-            if (startAfterCapture) {
-                // This consent was requested only to satisfy Android 14's
-                // mediaProjection foreground-service prerequisite. Do not OCR
-                // the app's own screen; ask again on the first capture tap.
-                startAfterCapture = false
-                toast("Overlay started. Tap its Capture button to read inDrive.")
-            } else {
-                OverlayService.deliverCapture(this, resultCode, data)
-            }
+            OverlayService.deliverCapture(this, resultCode, data)
         } else {
-            startAfterCapture = false
             toast(ErrorMessages.CAPTURE_DENIED)
         }
     }
@@ -214,7 +193,9 @@ private fun MainScreen(
 
     LaunchedEffect(route) {
         if (!route.isNullOrBlank()) {
-            navController.navigate(route!!)
+            if (route in setOf("home", "settings", "map")) {
+                navController.navigate(route)
+            }
             onRouteConsumed()
         }
     }

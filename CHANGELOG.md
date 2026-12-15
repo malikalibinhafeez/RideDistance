@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - MIT license.
 
+### Fixed
+
+- Map taps now set the selected target: tapping the map with "Drop-off"
+  selected no longer overwrites the pickup.
+- A stale last-known GPS fix (older than 5 minutes) is no longer used for the
+  pickup distance/total; the drop-off leg is still calculated and the rider is
+  told to select pickup manually.
+- Android 14 foreground-service types: the idle overlay runs as
+  location/specialUse and the mediaProjection type is claimed only during a
+  consented one-shot capture, then downgraded. Foreground-service type
+  failures are caught instead of crashing, starting the overlay no longer
+  demands screen-capture consent, and a failed overlay display stops the
+  service instead of leaving a zombie notification with no bubble.
+- The exported launcher activity no longer honours a capture intent extra
+  (any app could pop the consent dialog) and route extras are whitelisted.
+- `scripts/sign-release.sh` refuses to sign release APKs with the debug
+  keystore when `signing/keystore.properties` is missing (explicit
+  `--allow-debug-key` override) and passes passwords via the environment
+  instead of the command line.
+- Removed dead Urdu-script OCR labels: the bundled ML Kit model is
+  Latin-script only, so Urdu-script screens fall back to manual selection.
+- OSRM/Nominatim HTTP errors (NoRoute, NoSegment, rate limits, blocks) now
+  show friendly messages instead of raw "HTTP 400" text.
+- Nominatim policy compliance: search/reverse results are cached, requests
+  are serialized at ~1 per second for their whole duration, and map search
+  runs on explicit submit instead of autocomplete. A calculation now uses a
+  single combined OSRM request (rider → pickup → drop-off) with throttling.
+
 ## [1.0.0] - 2026-12-15
 
 First public release for inDrive bike riders in Pakistan.

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -30,7 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -56,7 +59,6 @@ import com.ridedistance.app.data.model.Coordinate
 import com.ridedistance.app.data.model.MapTarget
 import com.ridedistance.app.data.model.Place
 import com.ridedistance.app.utils.FormatUtils
-import kotlinx.coroutines.delay
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -82,14 +84,13 @@ fun MapScreen(navController: NavController, actions: AppActions) {
         .collectAsStateWithLifecycle(com.ridedistance.app.data.model.DistanceFormat.KM)
     val zoom by remember { SettingsRepository.defaultZoom() }.collectAsStateWithLifecycle(15f)
     val holder = remember { MapHolder() }
-    val currentTarget by rememberUpdatedState(ui.target)
+    // Keep the State itself, not its current value: the AndroidView factory
+    // below runs once, so capturing ui.target's value there would freeze map
+    // taps on whichever target was selected first (always pickup).
+    val currentTargetState = rememberUpdatedState(ui.target)
 
-    LaunchedEffect(ui.query) {
-        if (ui.query.trim().length >= 3) {
-            delay(650L)
-            viewModel.search()
-        }
-    }
+    // No search-as-you-type: public Nominatim policy forbids autocomplete.
+    // Search runs only on the Search button or the keyboard search action.
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -124,7 +125,7 @@ fun MapScreen(navController: NavController, actions: AppActions) {
                 context = context,
                 session = session,
                 zoom = zoom,
-                currentTarget = currentTarget
+                currentTarget = currentTargetState
             )
 
             Surface(
@@ -140,13 +141,23 @@ fun MapScreen(navController: NavController, actions: AppActions) {
                         TargetChip("Pickup", ui.target == MapTarget.PICKUP) { viewModel.setTarget(MapTarget.PICKUP) }
                         TargetChip("Drop-off", ui.target == MapTarget.DROPOFF) { viewModel.setTarget(MapTarget.DROPOFF) }
                     }
-                    OutlinedTextField(
-                        value = ui.query,
-                        onValueChange = viewModel::setQuery,
-                        label = { Text(if (ui.target == MapTarget.PICKUP) "Search pickup area / road" else "Search drop-off area / road") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = ui.query,
+                            onValueChange = viewModel::setQuery,
+                            label = { Text(if (ui.target == MapTarget.PICKUP) "Search pickup area / road" else "Search drop-off area / road") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { viewModel.search() }),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(onClick = { viewModel.search() }, enabled = !ui.isSearching) {
+                            Text(if (ui.isSearching) "Searching…" else "Search")
+                        }
+                    }
                     AnimatedVisibility(ui.results.isNotEmpty() || ui.searchMessage != null) {
                         Card(colors = CardDefaults.cardColors(containerColor = CardBackground), modifier = Modifier.fillMaxWidth()) {
                             LazyColumn(Modifier.padding(4.dp)) {
@@ -228,7 +239,7 @@ private fun AndroidMapView(
     context: Context,
     session: RideSession,
     zoom: Float,
-    currentTarget: MapTarget
+    currentTarget: State<MapTarget>
 ) {
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { ctx ->
@@ -242,7 +253,7 @@ private fun AndroidMapView(
                         if (point != null) {
                             viewModel.onMapTap(
                                 Coordinate(point.latitude, point.longitude),
-                                currentTarget,
+                                currentTarget.value,
                                 context
                             )
                         }

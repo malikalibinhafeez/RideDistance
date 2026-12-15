@@ -83,6 +83,7 @@ class OverlayService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val expanded = mutableStateOf(false)
     private var overlayView: OverlayViewHost? = null
+    private var foregroundStarted = false
     private var layoutParams: WindowManager.LayoutParams? = null
     private var captureInProgress = false
 
@@ -95,6 +96,7 @@ class OverlayService : Service() {
             stopSelf()
             return
         }
+        foregroundStarted = true
         OverlayStatusRepository.setRunning(true)
         addOverlayView()
     }
@@ -125,8 +127,16 @@ class OverlayService : Service() {
                         captureManager.setProjection(resultCode, data)
                         OverlayStatusRepository.setCaptureAuthorized(true)
                         processCapture()
-                    } catch (e: SecurityException) {
+                    } catch (e: Exception) {
+                        // Android 14 throws ForegroundServiceTypeNotAllowedException
+                        // (an IllegalStateException), not just SecurityException,
+                        // when the mediaProjection type is not currently allowed.
                         OverlayStatusRepository.setCaptureAuthorized(false)
+                        try {
+                            upgradeForegroundType(includeProjection = false)
+                        } catch (_: Exception) {
+                            // Keep the current foreground type if Android refuses.
+                        }
                         RideSessionRepository.setError(
                             "Android blocked screen capture because the foreground service type was invalid. " +
                                 "Restart the overlay and try again."
@@ -137,7 +147,12 @@ class OverlayService : Service() {
             ACTION_REQUEST_CAPTURE -> requestCaptureConsent()
             ACTION_CALCULATE -> CalculationCoordinator.calculate(this)
             ACTION_MANUAL, ACTION_MAP -> openApp("map")
-            else -> Unit
+            else -> {
+                // ACTION_START (and any restart): if the bubble is missing
+                // (e.g. an earlier addView failed), try to show it again
+                // instead of leaving a foreground service with no overlay.
+                if (foregroundStarted && overlayView == null) addOverlayView()
+            }
         }
         return START_NOT_STICKY
     }
@@ -198,7 +213,12 @@ class OverlayService : Service() {
             true
         } catch (e: Exception) {
             try {
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, overlayNotification(), 0)
+                // Fall back to the idle specialUse type only. Passing type 0
+                // would claim every manifest type, including mediaProjection
+                // before any consent exists.
+                ServiceCompat.startForeground(
+                    this, NOTIFICATION_ID, overlayNotification(), idleForegroundType()
+                )
                 true
             } catch (fallback: Exception) {
                 OverlayStatusRepository.setMessage(
@@ -209,18 +229,37 @@ class OverlayService : Service() {
         }
     }
 
+    /**
+     * The mediaProjection type is claimed only between the rider granting
+     * one-shot consent and the projection being released after capture.
+     * The idle overlay runs as location (when permitted) or specialUse;
+     * it must never claim mediaProjection before consent exists.
+     */
     private fun upgradeForegroundType(includeProjection: Boolean) {
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, overlayNotification(), foregroundType(includeProjection)
+        )
+    }
+
+    private fun foregroundType(includeProjection: Boolean): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return 0
         val hasLocation = PermissionHelper.hasLocationPermission(this)
-        val type = when {
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> 0
+        return when {
             includeProjection && hasLocation ->
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             includeProjection -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             hasLocation -> ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, overlayNotification(), type)
     }
+
+    private fun idleForegroundType(): Int =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            0
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        }
 
     private fun addOverlayView() {
         if (overlayView != null) return
@@ -261,8 +300,16 @@ class OverlayService : Service() {
             layoutParams = params
             clampPosition()
         } catch (e: Exception) {
+            // Do not leave a zombie foreground service (notification, no
+            // bubble) that Start cannot recover: tear the view down and stop.
+            try {
+                view.destroy()
+            } catch (_: Exception) {
+                // View host may already be partially destroyed.
+            }
             OverlayStatusRepository.setMessage("Overlay could not be displayed: ${e.message}")
             OverlayStatusRepository.setRunning(false)
+            stopSelf()
         }
     }
 

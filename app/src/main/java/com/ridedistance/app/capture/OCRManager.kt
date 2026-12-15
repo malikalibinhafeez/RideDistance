@@ -11,13 +11,15 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 object OCRManager {
+    // The bundled ML Kit model is Latin-script only, so labels are
+    // English/Roman-Urdu. Urdu-script screens cannot be read by this
+    // recognizer and fall back to manual selection; do not add Urdu-script
+    // labels here, they can never match.
     private val pickupLabels = listOf(
-        "pickup", "pick up", "pick-up", "from", "source", "origin",
-        "پک اپ", "پکاپ", "آغاز", "مقام"
+        "pickup", "pick up", "pick-up", "from", "source", "origin"
     )
     private val dropoffLabels = listOf(
-        "dropoff", "drop off", "drop-off", "destination", "towards", "drop", "to", "end",
-        "ڈراپ", "ڈراپ آف", "منزل", "اختتام"
+        "dropoff", "drop off", "drop-off", "destination", "towards", "drop", "to", "end"
     )
     private val placeHints = listOf(
         "gulberg", "dha ", "defence", "model town", "johar town", "wapda town",
@@ -32,8 +34,7 @@ object OCRManager {
     private val labelWords = setOf(
         "pickup", "pick up", "pick-up", "from", "source", "origin",
         "dropoff", "drop off", "drop-off", "destination", "towards", "drop", "to", "end",
-        "address", "location", "point",
-        "پک اپ", "پکاپ", "آغاز", "مقام", "ڈراپ", "ڈراپ آف", "منزل", "اختتام"
+        "address", "location", "point"
     )
     private val inlineRouteRegex = Regex(
         "^\\s*(?:from|pick[\\s-]*up)\\s*[:\\-]?\\s*(.+?)\\s+(?:to|towards|→)\\s+(.+?)\\s*$",

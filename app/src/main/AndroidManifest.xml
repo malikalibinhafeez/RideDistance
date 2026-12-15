@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
@@ -54,8 +55,15 @@
         <service
             android:name=".overlay.OverlayService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection|location"
+            android:foregroundServiceType="mediaProjection|location|specialUse"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
-            android:stopWithTask="false" />
+            android:stopWithTask="false">
+            <!-- Idle state only: the floating overlay bubble. The
+                 mediaProjection type is claimed solely while a consented
+                 one-shot screen capture is in progress. -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-visible floating overlay button shown over other apps so the rider can request a one-shot screen read and see the calculated road distance. No other foreground service type covers an idle overlay." />
+        </service>
     </application>
 </manifest>

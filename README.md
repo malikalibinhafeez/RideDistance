@@ -198,8 +198,9 @@ numbers are invented.
   responses were verified; on-device behaviour (MIUI restrictions, the actual inDrive
   screen layout, MediaProjection timing, GPS accuracy) remains unverified and must be
   checked on the Redmi 10C.
-- OCR uses label/text heuristics. inDrive layouts, fonts or Urdu-only screens may not be
-  detected; manual selection is always available.
+- OCR uses label/text heuristics with the Latin-script ML Kit model. inDrive layouts
+  or fonts may not be detected, and Urdu-script screens cannot be read at all;
+  manual selection is always available.
 - Public Nominatim usage is rate-limited to about one request per second by the app. For
   heavy use, configure your own geocoding service.
 - Public OSRM may be unavailable or rate-limited. The app shows an error instead of a

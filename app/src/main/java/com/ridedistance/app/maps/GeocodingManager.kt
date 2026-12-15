@@ -7,9 +7,11 @@ import com.ridedistance.app.data.model.Place
 import com.ridedistance.app.utils.ErrorMessages
 import com.ridedistance.app.utils.NetworkUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
@@ -47,60 +49,100 @@ data class NominatimPlace(
     @SerializedName("category") val category: String? = null
 )
 
+/**
+ * Public Nominatim usage policy: max 1 request/second across the whole app,
+ * results must be cached, repeated identical queries can get the app blocked,
+ * and autocomplete is forbidden (search runs on explicit submit only).
+ * The mutex is therefore held for the whole request, not just the wait, so
+ * requests can never overlap, and both caches are only touched under it.
+ */
 object GeocodingManager {
     private val rateLimit = Mutex()
-    private var lastRequestAt = 0L
-    private val cache = mutableMapOf<String, Api>()
+    private var lastRequestStartedAtMs = 0L
+    private val apiCache = mutableMapOf<String, NominatimApi>()
+    private val searchCache = mutableMapOf<String, List<Place>>()
+    private val reverseCache = mutableMapOf<String, Place?>()
 
-    private data class Api(val service: NominatimApi)
-
-    private suspend fun api(): Api = withContext(Dispatchers.IO) {
-        val base = SettingsRepository.getGeocodingBaseUrl()
-        cache.getOrPut(base) {
-            val retrofit = Retrofit.Builder()
-                .baseUrl(base)
-                .client(NetworkUtils.client())
-                .addConverterFactory(GsonConverterFactory.create())
-                .build()
-            Api(retrofit.create(NominatimApi::class.java))
-        }
+    private fun api(base: String): NominatimApi = apiCache.getOrPut(base) {
+        Retrofit.Builder()
+            .baseUrl(base)
+            .client(NetworkUtils.client())
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(NominatimApi::class.java)
     }
 
-    /** Nominatim public policy: max 1 request/second, no heavy automated queries. */
-    private suspend fun waitForRateLimit() = rateLimit.withLock {
-        val elapsed = System.currentTimeMillis() - lastRequestAt
-        if (elapsed < 1100L) {
-            kotlinx.coroutines.delay(1100L - elapsed)
+    /** Call only while holding [rateLimit]. Spaces request starts >= 1.1 s. */
+    private suspend fun waitForRateLimitLocked() {
+        val elapsedMs = System.nanoTime() / 1_000_000L - lastRequestStartedAtMs
+        if (lastRequestStartedAtMs != 0L && elapsedMs < MIN_REQUEST_INTERVAL_MS) {
+            delay(MIN_REQUEST_INTERVAL_MS - elapsedMs)
         }
-        lastRequestAt = System.currentTimeMillis()
+        lastRequestStartedAtMs = System.nanoTime() / 1_000_000L
     }
 
     suspend fun search(query: String, limit: Int = 5): List<Place> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.length < 3) return@withContext emptyList()
-        waitForRateLimit()
-        val response = api().service.search(
-            query = clean,
-            format = "jsonv2",
-            limit = limit.coerceIn(1, 10),
-            countryCodes = "pk",
-            addressDetails = 0,
-            language = "en",
-            dedupe = 1
-        )
-        response.mapNotNull { it.toPlace() }
+        val cappedLimit = limit.coerceIn(1, 10)
+        val base = SettingsRepository.getGeocodingBaseUrl()
+        val cacheKey = base + "|" + cappedLimit + "|" +
+            clean.lowercase(Locale.US).replace(Regex("\\s+"), " ")
+        rateLimit.withLock {
+            searchCache[cacheKey]?.let { return@withLock it }
+            waitForRateLimitLocked()
+            val response = try {
+                api(base).search(
+                    query = clean,
+                    format = "jsonv2",
+                    limit = cappedLimit,
+                    countryCodes = "pk",
+                    addressDetails = 0,
+                    language = "en",
+                    dedupe = 1
+                )
+            } catch (e: HttpException) {
+                throw GeocodingException(httpErrorMessage(e))
+            }
+            val places = response.mapNotNull { it.toPlace() }
+            if (searchCache.size >= MAX_CACHE_ENTRIES) searchCache.clear()
+            searchCache[cacheKey] = places
+            places
+        }
     }
 
     suspend fun reverse(point: Coordinate): Place? = withContext(Dispatchers.IO) {
-        waitForRateLimit()
-        val result = api().service.reverse(
-            lat = point.latitude,
-            lon = point.longitude,
-            format = "jsonv2",
-            zoom = 18,
-            language = "en"
+        val base = SettingsRepository.getGeocodingBaseUrl()
+        // ~1 m rounding: repeat taps on the same spot reuse the cached name.
+        val cacheKey = base + "|" + String.format(
+            Locale.US, "%.5f,%.5f", point.latitude, point.longitude
         )
-        result.toPlace()
+        rateLimit.withLock {
+            if (reverseCache.containsKey(cacheKey)) return@withLock reverseCache[cacheKey]
+            waitForRateLimitLocked()
+            val place = try {
+                api(base).reverse(
+                    lat = point.latitude,
+                    lon = point.longitude,
+                    format = "jsonv2",
+                    zoom = 18,
+                    language = "en"
+                ).toPlace()
+            } catch (e: HttpException) {
+                // Nominatim answers 404 when no address exists at the point;
+                // that is a normal "no name" result, not a failure.
+                if (e.code() == 404) null else throw GeocodingException(httpErrorMessage(e))
+            }
+            if (reverseCache.size >= MAX_CACHE_ENTRIES) reverseCache.clear()
+            reverseCache[cacheKey] = place
+            place
+        }
+    }
+
+    private fun httpErrorMessage(error: HttpException): String = when (error.code()) {
+        429 -> ErrorMessages.GEOCODING_RATE_LIMITED
+        403 -> ErrorMessages.GEOCODING_BLOCKED
+        else -> ErrorMessages.GEOCODING_FAILED
     }
 
     private fun NominatimPlace.toPlace(): Place? {
@@ -121,6 +163,14 @@ object GeocodingManager {
         )
     }
 
-    fun searchErrorMessage(throwable: Throwable?): String =
-        ErrorMessages.GEOCODING_FAILED
+    fun searchErrorMessage(throwable: Throwable?): String = when (throwable) {
+        is GeocodingException -> throwable.message ?: ErrorMessages.GEOCODING_FAILED
+        is HttpException -> httpErrorMessage(throwable)
+        else -> ErrorMessages.GEOCODING_FAILED
+    }
+
+    private const val MIN_REQUEST_INTERVAL_MS = 1_100L
+    private const val MAX_CACHE_ENTRIES = 100
+
+    class GeocodingException(message: String) : IllegalStateException(message)
 }

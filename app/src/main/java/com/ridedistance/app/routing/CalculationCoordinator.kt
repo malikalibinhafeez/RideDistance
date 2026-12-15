@@ -78,11 +78,14 @@ object CalculationCoordinator {
                 locationWarning = ErrorMessages.LOCATION_DENIED
             }
 
-            val toPickup = current?.let { rider ->
-                RoutingManager.route(rider.toCoordinate(), pickup.toCoordinate())
-            }
-            val toDropoff = RoutingManager.route(pickup.toCoordinate(), dropoff.toCoordinate())
-            val points = (toPickup?.points.orEmpty() + toDropoff.points).distinct()
+            // One OSRM request for both legs (rider -> pickup -> drop-off),
+            // or pickup -> drop-off only when there is no rider fix.
+            val rideRoute = RoutingManager.routeRide(
+                rider = current?.toCoordinate(),
+                pickup = pickup.toCoordinate(),
+                dropoff = dropoff.toCoordinate()
+            )
+            val points = rideRoute.points
 
             // If the rider edited a location while the request was running, the
             // result belongs to the old locations and must not be displayed.
@@ -95,8 +98,8 @@ object CalculationCoordinator {
             }
 
             RideSessionRepository.setDistances(
-                pickupMeters = toPickup?.distanceMeters,
-                dropoffMeters = toDropoff.distanceMeters,
+                pickupMeters = rideRoute.pickupMeters,
+                dropoffMeters = rideRoute.dropoffMeters,
                 points = points
             )
             if (locationWarning != null) {
