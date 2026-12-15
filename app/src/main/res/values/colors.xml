@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_background">#FF0E1114</color>
+    <color name="accent_green">#FF34D399</color>
+    <color name="card_background">#FF181D22</color>
+    <color name="text_primary">#FFF2F5F4</color>
+    <color name="text_secondary">#FFAAB4B4</color>
+</resources>

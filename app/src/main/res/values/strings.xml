@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RideDistance</string>
+    <string name="overlay_channel_name">Floating calculator</string>
+    <string name="overlay_channel_description">Keeps the RideDistance floating button available over other apps.</string>
+    <string name="capture_channel_name">Screen capture permission</string>
+    <string name="capture_channel_description">Asks for permission to read the visible screen when you tap Capture.</string>
+    <string name="overlay_notification_title">RideDistance overlay active</string>
+    <string name="overlay_notification_text">Floating distance calculator is running. Tap to open.</string>
+    <string name="capture_notification_title">Screen capture permission needed</string>
+    <string name="capture_notification_text">Tap to authorize a one-time screen capture.</string>
+</resources>

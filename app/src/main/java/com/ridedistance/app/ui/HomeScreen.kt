@@ -1,0 +1,270 @@
+package com.ridedistance.app.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
+import com.ridedistance.app.data.OverlayStatusRepository
+import com.ridedistance.app.data.RideSessionRepository
+import com.ridedistance.app.utils.FormatUtils
+import com.ridedistance.app.utils.PermissionHelper
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(navController: NavController, actions: AppActions) {
+    val context = LocalContext.current
+    val viewModel: HomeViewModel = viewModel()
+    val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    val gpsMessage by viewModel.gpsMessage.collectAsStateWithLifecycle()
+    val overlayRunning by OverlayStatusRepository.isRunning.collectAsStateWithLifecycle()
+    val captureAuthorized by OverlayStatusRepository.isCaptureAuthorized.collectAsStateWithLifecycle()
+    val overlayMessage by OverlayStatusRepository.lastMessage.collectAsStateWithLifecycle()
+    val session by RideSessionRepository.session.collectAsStateWithLifecycle()
+    val distanceFormat by androidx.compose.runtime.remember {
+        com.ridedistance.app.data.SettingsRepository.distanceFormat()
+    }.collectAsStateWithLifecycle(initialValue = com.ridedistance.app.data.model.DistanceFormat.KM)
+
+    var showMiuiTips by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { viewModel.refreshPermissions(context) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("RideDistance", fontWeight = FontWeight.Bold)
+                        Text("  •  bike riders", color = MutedText, style = MaterialTheme.typography.bodyMedium)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { navController.navigate("settings") }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(padding)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardBackground),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Status", style = MaterialTheme.typography.titleLarge)
+                    StatusRow("GPS permission", permissions.location)
+                    StatusRow("Overlay permission", permissions.overlay)
+                    StatusRow("Notifications", permissions.notifications)
+                    StatusRow(
+                        label = "Screen capture consent",
+                        granted = captureAuthorized,
+                        readyText = "Authorized",
+                        neededText = "On demand",
+                        neededColor = MutedText
+                    )
+                    overlayMessage?.let {
+                        Text(it, color = WarningAmber, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Text(
+                        gpsMessage ?: "GPS is requested only when you calculate or tap Refresh.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (gpsMessage != null) MutedText else MutedText
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { viewModel.refreshGps(context) }) { Text("Refresh GPS") }
+                        if (!permissions.location) {
+                            TextButton(onClick = actions.requestLocationPermission) { Text("Grant location") }
+                        }
+                        if (!permissions.notifications) {
+                            TextButton(onClick = actions.requestNotificationPermission) { Text("Grant notifications") }
+                        }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardBackground),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Floating overlay", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        if (overlayRunning) "Overlay is active. Open inDrive and tap the floating button."
+                        else "Start the bubble, then open inDrive. It stays over other apps where Android allows.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedText
+                    )
+                    Button(
+                        onClick = actions.startOverlay,
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
+                        shape = RoundedCornerShape(16.dp),
+                        enabled = !overlayRunning
+                    ) { Text("Start Overlay", style = MaterialTheme.typography.titleMedium) }
+
+                    OutlinedButton(
+                        onClick = actions.stopOverlay,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        enabled = overlayRunning,
+                        shape = RoundedCornerShape(16.dp)
+                    ) { Text("Stop Overlay") }
+
+                    if (!permissions.overlay) {
+                        TextButton(onClick = actions.requestOverlayPermission) {
+                            Text("Grant display-over-other-apps permission")
+                        }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardBackground),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Manual distance calculator", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Search or tap the map to pick locations. Works without OCR.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedText
+                    )
+                    Button(
+                        onClick = { navController.navigate("map") },
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) { Text("Open map & calculator") }
+
+                    if (session.pickup != null || session.dropoff != null) {
+                        Text("Pickup: ${session.pickup?.displayName ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        Text("Drop-off: ${session.dropoff?.displayName ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        Text("Total: ${FormatUtils.formatDistance(session.totalDistanceMeters, distanceFormat)}", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardBackground),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Demo mode", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Loads clearly labelled sample locations in Lahore. Distances are still calculated from OSRM, never invented.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedText
+                    )
+                    OutlinedButton(onClick = { viewModel.loadDemo(); actions.toast("Demo locations loaded — labelled as DEMO") }) {
+                        Text("Load demo locations")
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardBackground),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(18.dp)) {
+                    TextButton(onClick = { showMiuiTips = !showMiuiTips }) {
+                        Text("Xiaomi / MIUI background tips")
+                    }
+                    AnimatedVisibility(showMiuiTips) {
+                        Text(PermissionHelper.MIUI_TIPS, style = MaterialTheme.typography.bodyMedium, color = MutedText)
+                    }
+                }
+            }
+
+            session.error?.let { ErrorBanner(it) }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatusRow(
+    label: String,
+    granted: Boolean,
+    readyText: String = "Ready",
+    neededText: String = "Needed",
+    neededColor: Color = WarningAmber
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(
+            imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (granted) AccentGreen else MutedText,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            if (granted) readyText else neededText,
+            color = if (granted) AccentGreen else neededColor,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 4.dp)
+        )
+    }
+}
+
+@Composable
+fun ErrorBanner(message: String) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF3A1F22)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(message, color = DangerRed, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(14.dp))
+    }
+}

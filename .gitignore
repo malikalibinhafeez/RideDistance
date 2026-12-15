@@ -1,0 +1,20 @@
+*.iml
+.gradle/
+.kotlin/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing material must never be committed.
+/signing/
+*.jks
+*.keystore
+keystore.properties
+
+# APKs are distributed through GitHub Releases, not the source repo.
+/dist/
