@@ -40,7 +40,15 @@ android {
 
     buildTypes {
         debug {
-            isMinifyEnabled = false
+            // Minify/shrink like release and ship only arm64 native libs so the
+            // CI debug APK stays small (~15 MB instead of ~60 MB universal).
+            // Same ProGuard rules as release, which already builds this way.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             applicationIdSuffix = ""
             versionNameSuffix = "-debug"
         }
