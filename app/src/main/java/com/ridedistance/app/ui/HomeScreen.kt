@@ -307,7 +307,7 @@ fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Floating overlay", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        if (overlayRunning) "Overlay is active. Open inDrive and tap the floating button."
+                        if (overlayRunning) "Overlay is active. Open inDrive — when a ride is detected the bubble shows Rs/km; tap it to see full numbers."
                         else "Start the bubble, then open inDrive. It stays over other apps where Android allows.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText
@@ -349,8 +349,10 @@ fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
                     Text("Auto-detect rides", style = MaterialTheme.typography.titleLarge)
                     Text(
                         "When a ride offer opens in inDrive, RideDistance reads the " +
-                            "pickup and drop-off and shows pickup distance, ride " +
-                            "distance and total automatically. The ride distance " +
+                            "pickup and drop-off in the background and the bubble " +
+                            "shows Rs/km. The panel never opens by itself — tap " +
+                            "the bubble when you want pickup distance, ride " +
+                            "distance and total. The ride distance " +
                             "is drawn on inDrive's map, so when it is missing " +
                             "from the screen text, one screenshot of the offer " +
                             "is read on this phone only — never stored or sent. " +

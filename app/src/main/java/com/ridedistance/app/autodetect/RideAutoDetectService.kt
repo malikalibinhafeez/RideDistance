@@ -84,6 +84,13 @@ class RideAutoDetectService : AccessibilityService() {
     private var ocrJob: Job? = null
     private var recognizer: TextRecognizer? = null
 
+    // Offer currently shown in the panel, and the pending stale-clear
+    // when offer markers disappear (rider back on the request list).
+    private var publishedOfferKey: String? = null
+    private var ocrFailureKey: String? = null
+    private var ocrFailureCount = 0
+    private var staleClearJob: Job? = null
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
         if (pkg != INDRIVE_PACKAGE) return
@@ -99,11 +106,18 @@ class RideAutoDetectService : AccessibilityService() {
         }
     }
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        // Fetch the OCR model early so the first offer works.
+        OcrModuleInstaller.requestInstall(this)
+    }
+
     override fun onInterrupt() {
         // Nothing to interrupt: we never speak or gesture.
     }
 
     override fun onDestroy() {
+        staleClearJob?.cancel()
         ocrJob?.cancel()
         scope.cancel()
         recognizer?.close()
@@ -120,6 +134,26 @@ class RideAutoDetectService : AccessibilityService() {
             recycle(root)
         }
         if (lines.isEmpty()) return
+
+        // Only a single-offer screen may pop/keep the panel. The
+        // request list contains fares and "~x km" rows too and used
+        // to false-trigger with mixed data. When markers disappear
+        // for over a second (offer gone / back to list), clear the
+        // stale session and minimise.
+        if (!OfferScreenDetector.hasOfferMarkers(lines)) {
+            if (publishedOfferKey != null && staleClearJob?.isActive != true) {
+                staleClearJob = scope.launch {
+                    delay(STALE_CLEAR_MS)
+                    publishedOfferKey = null
+                    lastKey = null
+                    ocrAttemptedKey = null
+                    RideSessionRepository.clearRide()
+                    OverlayStatusRepository.requestMinimize()
+                }
+            }
+            return
+        }
+        staleClearJob?.cancel()
 
         // Everything comes from the screen text, synchronously: no
         // network, GPS or geocoding between the offer appearing and
@@ -170,6 +204,18 @@ class RideAutoDetectService : AccessibilityService() {
             fare?.toString().orEmpty(),
             screen.pickupMeters?.toString().orEmpty()
         ).joinToString("|")
+
+        // A different offer replaced the one in the panel: clear the
+        // old numbers immediately so they never sit next to (or get
+        // mixed into) the new offer while OCR runs.
+        if (publishedOfferKey != null && publishedOfferKey != offerKey) {
+            // Clear only: if the panel is open it stays open and
+            // updates in place; if minimised it stays minimised and
+            // only the bubble badge changes.
+            RideSessionRepository.clearRide()
+            publishedOfferKey = null
+        }
+
         if (screen.rideMeters == null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             offerKey != ocrAttemptedKey &&
@@ -179,13 +225,32 @@ class RideAutoDetectService : AccessibilityService() {
             lastScreenshotAtMs = now
             ocrJob?.cancel()
             ocrJob = scope.launch {
-                val ocrLines = withTimeoutOrNull(OCR_TIMEOUT_MS) {
-                    screenshotOcrLines()
-                }.orEmpty()
+                val bubbles = withTimeoutOrNull(OCR_TIMEOUT_MS) {
+                    screenshotOcrBubbles()
+                }
                 // A newer offer may have replaced this one meanwhile;
                 // never overwrite it with stale numbers.
                 if (ocrAttemptedKey != offerKey) return@launch
-                val merged = OcrDistanceMerge.merge(screen, ocrLines)
+                if (bubbles == null) {
+                    // OCR itself failed (model not downloaded yet /
+                    // screenshot denied): do not mark this offer as
+                    // done — forget the dedupe key so the next screen
+                    // update retries once the model has arrived, but
+                    // cap retries so a denied screenshot cannot loop.
+                    if (ocrFailureKey != offerKey) {
+                        ocrFailureKey = offerKey
+                        ocrFailureCount = 0
+                    }
+                    ocrFailureCount++
+                    if (ocrFailureCount < MAX_OCR_FAILURE_RETRIES) {
+                        ocrAttemptedKey = null
+                        lastKey = null
+                    }
+                    publish(pickupText, dropoffText, screen, fare)
+                    publishedOfferKey = offerKey
+                    return@launch
+                }
+                val merged = OcrDistanceMerge.merge(screen, bubbles)
                 if (merged.rideMeters != null) {
                     // Final key includes the ride leg so the same offer
                     // staying on screen does not re-trigger anything.
@@ -199,11 +264,13 @@ class RideAutoDetectService : AccessibilityService() {
                     lastSeenAtMs = System.currentTimeMillis()
                 }
                 publish(pickupText, dropoffText, merged, fare)
+                publishedOfferKey = offerKey
             }
             return
         }
 
         publish(pickupText, dropoffText, screen, fare)
+        publishedOfferKey = offerKey
     }
 
     private fun publish(
@@ -228,20 +295,24 @@ class RideAutoDetectService : AccessibilityService() {
                 "From inDrive screen — some numbers not shown yet."
             }
         )
-        OverlayStatusRepository.requestExpand()
+        // Deliberately no auto-expand: the panel opens only when
+        // the rider taps the bubble. The session update alone
+        // refreshes the bubble badge (and the panel, if open).
     }
 
     /**
-     * One screenshot of the current display, OCR'd on-device.
-     * Returns the recognised lines, or empty on any failure. The
-     * bitmap is recycled here and never stored or sent anywhere.
-     * Only the top part of the screen is OCR'd: the map (and its
-     * distance bubble) lives there, the fare card below is already
-     * covered by the text tree.
+     * One screenshot of the current display, OCR'd on-device into
+     * text blocks tagged with their bubble background colour (blue
+     * pickup bubble vs yellow-green ride bubble). Null when the
+     * screenshot/OCR itself failed (e.g. model not downloaded yet),
+     * so the caller can retry on a later screen update; an empty
+     * list means OCR ran and found nothing. The bitmap is recycled
+     * here and never stored or sent anywhere. Only the top part of
+     * the screen is OCR'd: the map and its bubbles live there.
      */
-    private suspend fun screenshotOcrLines(): List<String> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
-        val bitmap = takeScreenshotBitmap() ?: return emptyList()
+    private suspend fun screenshotOcrBubbles(): List<OcrBubble>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val bitmap = takeScreenshotBitmap() ?: return null
         val cropped = try {
             val height = (bitmap.height * MAP_CROP_FRACTION).toInt()
                 .coerceIn(1, bitmap.height)
@@ -254,10 +325,86 @@ class RideAutoDetectService : AccessibilityService() {
             bitmap
         }
         try {
-            return recognizeLines(cropped)
+            val first = recognizeBubbles(cropped) ?: return null
+            val foundRideBubble = first.any {
+                it.color == BubbleColor.YELLOW_GREEN
+            }
+            if (foundRideBubble) return first
+            // Small bubble text is the usual OCR miss; one retry on
+            // an upscaled copy before giving up for this offer.
+            val scaled = try {
+                Bitmap.createScaledBitmap(
+                    cropped, cropped.width * 2, cropped.height * 2, true
+                )
+            } catch (_: Exception) {
+                null
+            } ?: return first
+            try {
+                val second = recognizeBubbles(scaled) ?: return first
+                return if (second.any {
+                        it.color == BubbleColor.YELLOW_GREEN
+                    }
+                ) {
+                    second
+                } else {
+                    first
+                }
+            } finally {
+                scaled.recycle()
+            }
         } finally {
             if (cropped !== bitmap) cropped.recycle()
             bitmap.recycle()
+        }
+    }
+
+    /**
+     * Majority bubble colour inside (and just around) an OCR block's
+     * bounding box. The bubble background fills the box behind the
+     * text, so sampling a grid and counting blue vs yellow-green
+     * pixels separates the two bubbles reliably; map colours behind
+     * a stray text block classify as OTHER.
+     */
+    private fun sampleBubbleColor(bitmap: Bitmap, box: Rect?): BubbleColor {
+        if (box == null) return BubbleColor.OTHER
+        val padX = (box.width() * 0.15f).toInt().coerceAtLeast(4)
+        val padY = (box.height() * 0.25f).toInt().coerceAtLeast(4)
+        val left = (box.left - padX).coerceIn(0, bitmap.width - 1)
+        val right = (box.right + padX).coerceIn(left + 1, bitmap.width)
+        val top = (box.top - padY).coerceIn(0, bitmap.height - 1)
+        val bottom = (box.bottom + padY).coerceIn(top + 1, bitmap.height)
+        var blue = 0
+        var yellowGreen = 0
+        var sampled = 0
+        val stepX = ((right - left) / 24).coerceAtLeast(1)
+        val stepY = ((bottom - top) / 24).coerceAtLeast(1)
+        var y = top
+        while (y < bottom) {
+            var x = left
+            while (x < right) {
+                val pixel = bitmap.getPixel(x, y)
+                when (BubbleColorClassifier.classify(
+                    android.graphics.Color.red(pixel),
+                    android.graphics.Color.green(pixel),
+                    android.graphics.Color.blue(pixel)
+                )) {
+                    BubbleColor.BLUE -> blue++
+                    BubbleColor.YELLOW_GREEN -> yellowGreen++
+                    BubbleColor.OTHER -> Unit
+                }
+                sampled++
+                x += stepX
+            }
+            y += stepY
+        }
+        if (sampled == 0) return BubbleColor.OTHER
+        // Require a clear majority of the sampled area, not a few
+        // stray map pixels.
+        return when {
+            blue > yellowGreen && blue * 4 >= sampled -> BubbleColor.BLUE
+            yellowGreen > blue && yellowGreen * 4 >= sampled ->
+                BubbleColor.YELLOW_GREEN
+            else -> BubbleColor.OTHER
         }
     }
 
@@ -301,34 +448,40 @@ class RideAutoDetectService : AccessibilityService() {
         }
     }
 
-    private suspend fun recognizeLines(bitmap: Bitmap): List<String> =
-        suspendCancellableCoroutine { continuation ->
-            try {
-                val client = recognizer ?: TextRecognition.getClient(
-                    TextRecognizerOptions.DEFAULT_OPTIONS
-                ).also { recognizer = it }
-                client.process(InputImage.fromBitmap(bitmap, 0))
-                    .addOnSuccessListener { text ->
-                        if (continuation.isActive) {
-                            continuation.resume(
-                                text.textBlocks.flatMap { block ->
-                                    block.lines.map { it.text }
-                                }
-                            )
-                        }
+    private suspend fun recognizeBubbles(
+        bitmap: Bitmap
+    ): List<OcrBubble>? = suspendCancellableCoroutine { continuation ->
+        try {
+            val client = recognizer ?: TextRecognition.getClient(
+                TextRecognizerOptions.DEFAULT_OPTIONS
+            ).also { recognizer = it }
+            client.process(InputImage.fromBitmap(bitmap, 0))
+                .addOnSuccessListener { text ->
+                    if (continuation.isActive) {
+                        continuation.resume(
+                            text.textBlocks.map { block ->
+                                OcrBubble(
+                                    lines = block.lines.map { it.text },
+                                    color = sampleBubbleColor(
+                                        bitmap, block.boundingBox
+                                    )
+                                )
+                            }
+                        )
                     }
-                    .addOnFailureListener {
-                        // Includes "model not downloaded yet" on first
-                        // use; the partial panel shows as before and a
-                        // later offer retries once Play has the model.
-                        if (continuation.isActive) {
-                            continuation.resume(emptyList())
-                        }
+                }
+                .addOnFailureListener {
+                    // Includes "model not downloaded yet" on first
+                    // use; null lets the caller retry later instead
+                    // of marking the offer as OCR-done.
+                    if (continuation.isActive) {
+                        continuation.resume(null)
                     }
-            } catch (_: Exception) {
-                if (continuation.isActive) continuation.resume(emptyList())
-            }
+                }
+        } catch (_: Exception) {
+            if (continuation.isActive) continuation.resume(null)
         }
+    }
 
     /**
      * Visible text + content descriptions in reading order (top, then
@@ -401,7 +554,9 @@ class RideAutoDetectService : AccessibilityService() {
 
         private const val DEBOUNCE_MS = 250L
         private const val SCREENSHOT_MIN_INTERVAL_MS = 3_000L
-        private const val OCR_TIMEOUT_MS = 1_500L
+        private const val OCR_TIMEOUT_MS = 2_500L
+        private const val STALE_CLEAR_MS = 1_000L
+        private const val MAX_OCR_FAILURE_RETRIES = 3
         private const val MAP_CROP_FRACTION = 0.65
         private const val DEDUPE_WINDOW_MS = 2 * 60_000L
         private const val MAX_NODES = 400

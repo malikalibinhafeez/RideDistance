@@ -47,6 +47,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ridedistance.app.R
+import com.ridedistance.app.autodetect.BubbleBadge
 import com.ridedistance.app.autodetect.FareParser
 import com.ridedistance.app.data.RideSession
 import com.ridedistance.app.data.model.DistanceFormat
@@ -138,21 +139,46 @@ fun OverlayUi(
 ) {
     RideDistanceTheme {
         if (!expanded) {
-            Box(
+            // Bubble only: the panel opens on tap, never by itself.
+            // When a ride is detected the badge under the bubble
+            // shows Rs/km (or the fare) so the rider can decide
+            // without opening anything.
+            val badge = BubbleBadge.label(
+                session.farePkr, session.totalDistanceMeters
+            )
+            Column(
                 modifier = Modifier
-                    .size(bubbleSizeDp.dp)
                     .graphicsLayer { this.alpha = alpha }
-                    .clip(CircleShape)
-                    .background(RankHiveYellow)
                     .dragAndTap(onDrag, onDragEnd) { onAction(OverlayAction.TOGGLE) },
-                contentAlignment = Alignment.Center
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_launcher),
-                    contentDescription = "Open RideDistance",
-                    tint = AppBackground,
-                    modifier = Modifier.size((bubbleSizeDp * 0.55f).dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(bubbleSizeDp.dp)
+                        .clip(CircleShape)
+                        .background(RankHiveYellow),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_launcher),
+                        contentDescription = "Open RideDistance",
+                        tint = AppBackground,
+                        modifier = Modifier.size((bubbleSizeDp * 0.55f).dp)
+                    )
+                }
+                if (badge != null) {
+                    Text(
+                        badge,
+                        color = RankHiveYellow,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .background(AppBackground, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         } else {
             Column(

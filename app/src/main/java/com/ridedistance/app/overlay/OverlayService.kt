@@ -24,6 +24,7 @@ import com.ridedistance.app.MainActivity
 import com.ridedistance.app.R
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
+import com.ridedistance.app.autodetect.OcrModuleInstaller
 import com.ridedistance.app.data.SettingsRepository
 import com.ridedistance.app.data.model.DistanceFormat
 import kotlinx.coroutines.CoroutineScope
@@ -76,18 +77,21 @@ class OverlayService : Service() {
         }
         foregroundStarted = true
         OverlayStatusRepository.setRunning(true)
+        // Ask Play to fetch the OCR model now, at shift start, so
+        // the first offer's map bubble can be read immediately.
+        OcrModuleInstaller.requestInstall(this)
         addOverlayView()
-        // Auto-detect found a ride: pop the panel open so the rider sees
-        // the distances without tapping the bubble.
+        // The panel never auto-opens: auto-detect updates the
+        // session (bubble badge) silently and the rider taps the
+        // bubble to expand. Only minimise is requested externally,
+        // when the offer screen goes away.
         serviceScope.launch {
             var first = true
-            OverlayStatusRepository.expandRequests.collect {
+            OverlayStatusRepository.minimizeRequests.collect {
                 if (first) {
-                    // StateFlow replays the current counter on collect;
-                    // that is not a new request.
                     first = false
                 } else {
-                    expanded.value = true
+                    expanded.value = false
                     refreshOverlayLayout()
                 }
             }
@@ -267,8 +271,8 @@ class OverlayService : Service() {
         val density = resources.displayMetrics.density
         // The Compose window may not have remeasured yet right after expanding,
         // so use a conservative size to keep the whole panel on screen.
-        val estimatedWidth = if (expanded.value) (320f * density).toInt() else (72f * density).toInt()
-        val estimatedHeight = if (expanded.value) (420f * density).toInt() else (72f * density).toInt()
+        val estimatedWidth = if (expanded.value) (320f * density).toInt() else (88f * density).toInt()
+        val estimatedHeight = if (expanded.value) (420f * density).toInt() else (104f * density).toInt()
         val width = maxOf(view.width, estimatedWidth)
         val height = maxOf(view.height, estimatedHeight)
         // Clamp the float position (so a drag past the edge does not build

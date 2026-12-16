@@ -1,7 +1,9 @@
 package com.ridedistance.app.autodetect
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -182,14 +184,15 @@ class AutoDetectTextTest {
     }
 
     @Test
-    fun ocrMinutesMisreadStillFindsRide() {
-        // "min" misread removes minutes context; the only OCR token
-        // that is not the pickup value is the ride bubble.
+    fun ocrWithoutMinutesOrColourStaysBlank() {
+        // "min" misread and no bubble colour: guessing the leftover
+        // token put a wrong 3.00 KM on the panel on device, so the
+        // ride leg now stays blank instead.
         val text = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
         val merged = OcrDistanceMerge.merge(
             text, listOf("30 mm", "12,9 km", "1,2 km")
         )
-        assertEquals(12900.0, merged.rideMeters!!, 0.001)
+        assertNull(merged.rideMeters)
     }
 
     @Test
@@ -213,5 +216,132 @@ class AutoDetectTextTest {
         )
         // Empty OCR (model not ready / screenshot denied): unchanged.
         assertNull(OcrDistanceMerge.merge(partial, emptyList()).rideMeters)
+    }
+
+    // ---- Device screenshots 2026-12-16 (run #33) ----
+
+    @Test
+    fun courierTildePickupIsNeverRide() {
+        // Courier layout: "~1,1 km" right of "PKR374, Cash", ETA
+        // "3 min." nearby. Pickup was misassigned as Ride 1.10.
+        val lines = listOf(
+            "Skip offer", "HBL | Habib Bank Limited - Bilal Ganj",
+            "Bonita by Rubina", "PKR374, Cash", "~1,1 km", "Courier",
+            "3 min.", "Accept for PKR374", "PKR412", "PKR449"
+        )
+        val result = ScreenDistanceParser.parse(lines)
+        assertEquals(1100.0, result.pickupMeters!!, 0.001)
+        assertNull(result.rideMeters)
+        assertEquals(374, FareParser.parse(lines))
+        assertTrue(OfferScreenDetector.hasOfferMarkers(lines))
+    }
+
+    @Test
+    fun normalTildePickupParses() {
+        val lines = listOf(
+            "Ride request", "~451 m", "PKR95", "Abdali Rd (St Nagar)",
+            "Accept for PKR95"
+        )
+        val result = ScreenDistanceParser.parse(lines)
+        assertEquals(451.0, result.pickupMeters!!, 0.001)
+        assertNull(result.rideMeters)
+    }
+
+    @Test
+    fun requestListDoesNotTrigger() {
+        val lines = listOf(
+            "Offline", "~961 m", "PKR181", "~1,1 km", "PKR87",
+            "Usmania St 59 (St Nagar)", "~1,3 km", "PKR210",
+            "Ride requests", "Demand", "Performance", "Wallet"
+        )
+        assertFalse(OfferScreenDetector.hasOfferMarkers(lines))
+        assertTrue(OfferScreenDetector.isRequestList(lines))
+        // Many tilde values: no single pickup guessed.
+        assertNull(ScreenDistanceParser.parse(lines).pickupMeters)
+    }
+
+    @Test
+    fun bubbleColoursClassify() {
+        // Sampled from Malik's screenshots.
+        assertEquals(
+            BubbleColor.BLUE,
+            BubbleColorClassifier.classify(0x2E, 0x7C, 0xF6)
+        )
+        assertEquals(
+            BubbleColor.YELLOW_GREEN,
+            BubbleColorClassifier.classify(0xD8, 0xE0, 0x21)
+        )
+        assertEquals(
+            BubbleColor.OTHER,
+            BubbleColorClassifier.classify(0x20, 0x20, 0x20)
+        )
+        assertEquals(
+            BubbleColor.OTHER,
+            BubbleColorClassifier.classify(0xF5, 0xF5, 0xF5)
+        )
+    }
+
+    @Test
+    fun yellowGreenBubbleIsRideBlueIsPickup() {
+        val text = ScreenDistances(pickupMeters = 451.0, rideMeters = null)
+        val merged = OcrDistanceMerge.merge(
+            text,
+            listOf(
+                OcrBubble(listOf("2 min", "451 m"), BubbleColor.BLUE),
+                OcrBubble(listOf("12 min", "2,6 km"), BubbleColor.YELLOW_GREEN)
+            )
+        )
+        assertEquals(451.0, merged.pickupMeters!!, 0.001)
+        assertEquals(2600.0, merged.rideMeters!!, 0.001)
+    }
+
+    @Test
+    fun courierYellowGreenBubbleFillsRide() {
+        val text = ScreenDistances(pickupMeters = 1100.0, rideMeters = null)
+        val merged = OcrDistanceMerge.merge(
+            text,
+            listOf(
+                OcrBubble(listOf("5 min.", "1,1 km"), BubbleColor.BLUE),
+                OcrBubble(listOf("35 min", "23,0 km"), BubbleColor.YELLOW_GREEN)
+            )
+        )
+        assertEquals(1100.0, merged.pickupMeters!!, 0.001)
+        assertEquals(23000.0, merged.rideMeters!!, 0.001)
+    }
+
+    @Test
+    fun ambiguousYellowGreenStaysBlank() {
+        val text = ScreenDistances(pickupMeters = 1600.0, rideMeters = null)
+        val merged = OcrDistanceMerge.merge(
+            text,
+            listOf(
+                OcrBubble(listOf("43 min", "21,5 km"), BubbleColor.YELLOW_GREEN),
+                OcrBubble(listOf("3,0 km"), BubbleColor.YELLOW_GREEN)
+            )
+        )
+        assertNull(merged.rideMeters)
+    }
+
+    @Test
+    fun courierAddressesParse() {
+        val parsed = RideTextParser.parseLines(
+            listOf(
+                "Skip offer", "HBL | Habib Bank Limited - Bilal Ganj",
+                "Bonita by Rubina", "PKR374, Cash", "~1,1 km",
+                "Courier", "Accept for PKR374"
+            )
+        )
+        assertEquals(
+            "HBL | Habib Bank Limited - Bilal Ganj", parsed.pickupGuess
+        )
+        assertEquals("Bonita by Rubina", parsed.dropoffGuess)
+    }
+
+    @Test
+    fun bubbleBadgeLabel() {
+        assertEquals("55/km", BubbleBadge.label(252, 4600.0))
+        assertEquals("PKR 252", BubbleBadge.label(252, null))
+        assertNull(BubbleBadge.label(null, 4600.0))
+        assertNull(BubbleBadge.label(null, null))
     }
 }

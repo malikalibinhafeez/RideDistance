@@ -147,7 +147,16 @@ object RideTextParser {
             }
             if (pickupMatch == null && dropoffMatch == null) {
                 val candidateScore = score(line)
-                if (candidateScore >= 2 && line.length >= 5 && !isFareOrEtaLike(line)) {
+                // Courier offers show bare place names with no road/
+                // town hints ("Bonita by Rubina", "INS AF SHOES"), so
+                // a longer multi-word line also qualifies — but never
+                // known UI chrome (chips, tabs, buttons).
+                val barePlaceName = line.length >= 12 &&
+                    line.contains(' ') && !isUiChrome(line)
+                if ((candidateScore >= 2 || barePlaceName) &&
+                    line.length >= 5 && !isFareOrEtaLike(line) &&
+                    !isUiChrome(line)
+                ) {
                     generic.add(ScoredCandidate(line, candidateScore, index))
                 }
             }
@@ -298,6 +307,17 @@ object RideTextParser {
         // Other labels ("pickup", "destination", ...) at line start,
         // allowing leading bullets/symbols such as "• Pickup ...".
         return lower.substring(0, start).none { it.isLetterOrDigit() }
+    }
+
+    private val uiChrome = setOf(
+        "courier", "cash", "easypaisa", "skip offer", "ride request",
+        "ride requests", "offer your fare", "close", "offline",
+        "demand", "performance", "wallet", "accept", "minimize"
+    )
+
+    private fun isUiChrome(value: String): Boolean {
+        val lower = value.lowercase(Locale.US).trim()
+        return lower in uiChrome || lower.startsWith("accept for")
     }
 
     private fun isFareOrEtaLike(value: String): Boolean =

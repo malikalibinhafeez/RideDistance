@@ -7,7 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The panel no longer auto-opens when a ride is detected. Detection
+  and OCR run silently, the floating bubble shows a badge with Rs/km
+  (or the fare), and the rider taps the bubble to see the full panel.
+  A new offer updates the badge/panel in place; back on the request
+  list the badge clears.
+
 ### Fixed
+
+- Detection accuracy from real-device screenshots: the fare-card
+  pickup token ("~1,1 km") is now always the pickup, never the ride
+  (courier offers showed it as Ride); the request-list screen no
+  longer false-triggers the panel with mixed/stale data, and stale
+  numbers clear when the offer screen goes away; OCR ride values are
+  only trusted from the yellow-green map bubble (blue bubble =
+  pickup), with an upscaled retry and proactive OCR model download,
+  so a misread can no longer put a wrong ride distance on the panel;
+  courier place names parse as addresses.
 
 - Ride distance / total / Rs-per-km were blank on a real device: inDrive
   draws the ride distance only in the Google Maps bubble ("30 min /

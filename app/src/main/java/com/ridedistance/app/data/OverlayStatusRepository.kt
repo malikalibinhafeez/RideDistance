@@ -19,13 +19,13 @@ object OverlayStatusRepository {
         _lastMessage.value = value
     }
 
-    // Auto-detect asks the overlay panel to expand when it finds a ride.
-    // A counter (not a Boolean) so every request is a distinct emission
-    // even if the rider minimised the panel in between.
-    private val _expandRequests = MutableStateFlow(0L)
-    val expandRequests: StateFlow<Long> = _expandRequests.asStateFlow()
+    // Auto-detect asks the panel to minimise when the offer screen
+    // goes away (back to the request list), so stale numbers do not
+    // sit over unrelated screens.
+    private val _minimizeRequests = MutableStateFlow(0L)
+    val minimizeRequests: StateFlow<Long> = _minimizeRequests.asStateFlow()
 
-    fun requestExpand() {
-        _expandRequests.value += 1
+    fun requestMinimize() {
+        _minimizeRequests.value += 1
     }
 }

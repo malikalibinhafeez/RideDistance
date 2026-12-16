@@ -149,6 +149,9 @@ dependencies {
     // read the ride-distance bubble inDrive draws on its map canvas
     // (it is not present in the accessibility text tree).
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    // ModuleInstall API (proactive OCR model download); already a
+    // transitive dependency of ML Kit, declared for the direct use.
+    implementation("com.google.android.gms:play-services-base:18.5.0")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
