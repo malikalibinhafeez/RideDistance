@@ -354,4 +354,90 @@ class AutoDetectTextTest {
         assertEquals(RsKmCue.LOW, RsKmCueClassifier.classify(24.9))
         assertEquals(RsKmCue.NEUTRAL, RsKmCueClassifier.classify(null))
     }
+
+    @Test
+    fun staleOcrValueRejectedUnlessColourConfirmed() {
+        val text = ScreenDistances(pickupMeters = 2500.0, rideMeters = null)
+        // Waheed case: OCR "1,6 km" = previous offer's pickup, colour
+        // unknown -> must stay blank, not become the ride.
+        val stale = OcrDistanceMerge.merge(
+            text,
+            listOf(OcrBubble(listOf("19 min", "1,6 km"))),
+            previousRideMeters = 3000.0,
+            previousPickupMeters = 1600.0
+        )
+        assertNull(stale.rideMeters)
+        // Same value from the yellow-green bubble is trusted.
+        val confirmed = OcrDistanceMerge.merge(
+            text,
+            listOf(
+                OcrBubble(
+                    listOf("1,6 km"), BubbleColor.YELLOW_GREEN,
+                    blockHasMinutes = true
+                )
+            ),
+            previousRideMeters = 3000.0,
+            previousPickupMeters = 1600.0
+        )
+        assertEquals(1600.0, confirmed.rideMeters!!, 0.001)
+    }
+
+    @Test
+    fun lineLevelBubbleWithBlockMinutes() {
+        val merged = OcrDistanceMerge.merge(
+            ScreenDistances(pickupMeters = 1200.0, rideMeters = null),
+            listOf(
+                OcrBubble(
+                    listOf("12,9 km"), BubbleColor.YELLOW_GREEN,
+                    blockHasMinutes = true
+                ),
+                OcrBubble(
+                    listOf("1,2 km"), BubbleColor.BLUE,
+                    blockHasMinutes = true
+                )
+            )
+        )
+        assertEquals(12900.0, merged.rideMeters!!, 0.001)
+        assertEquals(1200.0, merged.pickupMeters!!, 0.001)
+    }
+
+    @Test
+    fun dimmedLimeStillClassifiesYellowGreen() {
+        // Bubble under translucent panel / map shading.
+        assertEquals(
+            BubbleColor.YELLOW_GREEN,
+            BubbleColorClassifier.classify(120, 145, 45)
+        )
+        assertEquals(
+            BubbleColor.YELLOW_GREEN,
+            BubbleColorClassifier.classify(198, 230, 33)
+        )
+        assertEquals(
+            BubbleColor.BLUE,
+            BubbleColorClassifier.classify(46, 124, 246)
+        )
+    }
+
+    @Test
+    fun ocrSchedulingNeverSkippedForTiming() {
+        // New offer always schedules, whatever the timing.
+        assertTrue(
+            OcrSchedulePolicy.shouldSchedule(true, 33, "offerB", "offerA", 0)
+        )
+        // Same offer, already attempted, no failures: no re-schedule.
+        assertFalse(
+            OcrSchedulePolicy.shouldSchedule(true, 33, "offerA", "offerA", 0)
+        )
+        // Same offer after a screenshot/model failure: retry allowed.
+        assertTrue(
+            OcrSchedulePolicy.shouldSchedule(true, 33, "offerA", "offerA", 1)
+        )
+        // Ride already known or old Android: never.
+        assertFalse(
+            OcrSchedulePolicy.shouldSchedule(false, 33, "offerB", null, 0)
+        )
+        assertFalse(
+            OcrSchedulePolicy.shouldSchedule(true, 29, "offerB", null, 0)
+        )
+    }
 }

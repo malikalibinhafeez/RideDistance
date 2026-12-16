@@ -207,9 +207,12 @@ object BubbleColorClassifier {
         // Blue bubble, e.g. approx #2E7CF6.
         blue > 120 && blue > red + 40 && blue > green + 20 ->
             BubbleColor.BLUE
-        // Yellow-green bubble, e.g. approx #D8E021.
-        red > 140 && green > 140 && blue < 140 &&
-            red - blue > 60 && green - blue > 60 ->
+        // Yellow-green bubble, e.g. approx #D8E021. Thresholds are
+        // deliberately loose: the bubble is small, anti-aliased and
+        // JPEG/map-shaded, and the previous strict cut (r,g > 140,
+        // diffs > 60) rejected real bubbles on device.
+        red > 90 && green > 110 && blue < 170 &&
+            red - blue > 30 && green - blue > 40 && green >= red - 30 ->
             BubbleColor.YELLOW_GREEN
         else -> BubbleColor.OTHER
     }
@@ -218,7 +221,11 @@ object BubbleColorClassifier {
 /** One OCR text block from the offer screenshot, with its bubble colour. */
 data class OcrBubble(
     val lines: List<String>,
-    val color: BubbleColor = BubbleColor.OTHER
+    val color: BubbleColor = BubbleColor.OTHER,
+    // True when the OCR block this line came from also contained a
+    // "<N> min" line (bubble lines are colour-sampled individually
+    // because whole-block boxes merge with map labels).
+    val blockHasMinutes: Boolean = false
 )
 
 /**
@@ -258,12 +265,16 @@ object OcrDistanceMerge {
         val isTildePickup: Boolean
     )
 
-    fun merge(text: ScreenDistances, bubbles: List<OcrBubble>): ScreenDistances {
+    fun merge(
+        text: ScreenDistances,
+        bubbles: List<OcrBubble>,
+        previousRideMeters: Double? = null,
+        previousPickupMeters: Double? = null
+    ): ScreenDistances {
         if (text.rideMeters != null) return text
         val tokens = bubbles.flatMap { bubble ->
-            val blockMinutes = bubble.lines.any {
-                minutesRegex.containsMatchIn(it)
-            }
+            val blockMinutes = bubble.blockHasMinutes ||
+                bubble.lines.any { minutesRegex.containsMatchIn(it) }
             bubble.lines.flatMap { line ->
                 distanceRegex.findAll(line).mapNotNull { match ->
                     val value = match.groupValues[1].replace(',', '.')
@@ -318,9 +329,20 @@ object OcrDistanceMerge {
         val minutesBlocks = eligible
             .filter { it.color == BubbleColor.OTHER && it.blockHasMinutes }
             .distinctValues()
+        // Stale guard: a value identical to the PREVIOUS offer's
+        // ride/pickup is only trusted from the colour-confirmed
+        // yellow-green bubble. Wrong values on device (3.00, 1.60)
+        // matched other offers' numbers — OCR reading the panel's
+        // own previous numbers / stray tokens.
+        fun isStale(value: Double): Boolean =
+            (previousRideMeters != null &&
+                kotlin.math.abs(value - previousRideMeters) <= 1.0) ||
+                (previousPickupMeters != null &&
+                    kotlin.math.abs(value - previousPickupMeters) <= 1.0)
         val ride = when {
             yellowGreen.size == 1 -> yellowGreen.single()
-            yellowGreen.isEmpty() && minutesBlocks.size == 1 ->
+            yellowGreen.isEmpty() && minutesBlocks.size == 1 &&
+                !isStale(minutesBlocks.single()) ->
                 minutesBlocks.single()
             else -> null
         }
@@ -364,4 +386,25 @@ object RsKmCueClassifier {
         perKm < LOW_THRESHOLD -> RsKmCue.LOW
         else -> RsKmCue.NEUTRAL
     }
+}
+
+/**
+ * When a screenshot-OCR attempt must be scheduled. The previous
+ * gate ("only if 3s since last screenshot, checked at detect time,
+ * after the dedupe key was already stored") silently skipped OCR
+ * for whole offers whenever offers churned quickly — and dedupe
+ * then blocked every later event for that offer. Scheduling must
+ * never be skipped for timing; the job itself waits out the
+ * system screenshot interval.
+ */
+object OcrSchedulePolicy {
+    fun shouldSchedule(
+        rideMissing: Boolean,
+        sdkInt: Int,
+        offerKey: String,
+        attemptedKey: String?,
+        failureCountForOffer: Int
+    ): Boolean =
+        rideMissing && sdkInt >= 30 &&
+            (offerKey != attemptedKey || failureCountForOffer in 1..2)
 }

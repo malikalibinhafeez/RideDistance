@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Ride distance blank/wrong on most offers (forensic fix): the
+  overlay now hides itself during the OCR screenshot (the panel was
+  covering/dimming the map bubble and its own numbers were read
+  back), screenshot scheduling can no longer be silently skipped by
+  the timing gate + dedupe, bubble colour sampling is line-level
+  with looser thresholds, stale values from previous offers are
+  rejected unless colour-confirmed, and screenshot/OCR failures are
+  recorded in a Home "Debug — last detect" card instead of being
+  swallowed. Home also warns when the running accessibility service
+  lacks the screenshot capability (toggle it OFF/ON once).
+
 ### Changed
 
 - The panel no longer auto-opens when a ride is detected. Detection

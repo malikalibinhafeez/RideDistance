@@ -97,6 +97,13 @@ class OverlayService : Service() {
             }
         }
         serviceScope.launch {
+            OverlayStatusRepository.hiddenForScreenshot.collect { hidden ->
+                overlayView?.visibility =
+                    if (hidden) android.view.View.GONE
+                    else android.view.View.VISIBLE
+            }
+        }
+        serviceScope.launch {
             var first = true
             OverlayStatusRepository.minimizeRequests.collect {
                 if (first) {
@@ -143,6 +150,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         releaseOverlay()
+        OverlayStatusRepository.setHiddenForScreenshot(false)
         OverlayStatusRepository.setRunning(false)
         serviceScope.cancel()
         super.onDestroy()
@@ -238,7 +246,8 @@ class OverlayService : Service() {
                 // View host may already be partially destroyed.
             }
             OverlayStatusRepository.setMessage("Overlay could not be displayed: ${e.message}")
-            OverlayStatusRepository.setRunning(false)
+            OverlayStatusRepository.setHiddenForScreenshot(false)
+        OverlayStatusRepository.setRunning(false)
             stopSelf()
         }
     }

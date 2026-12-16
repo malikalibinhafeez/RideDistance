@@ -48,6 +48,7 @@ import com.ridedistance.app.autodetect.RideAutoDetectService
 import com.ridedistance.app.update.UpdateManager
 import com.ridedistance.app.update.VersionCompare
 import kotlinx.coroutines.launch
+import com.ridedistance.app.data.DetectDiagnostics
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
 import com.ridedistance.app.utils.PermissionHelper
@@ -66,6 +67,10 @@ fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
     var autoDetectEnabled by remember {
         mutableStateOf(RideAutoDetectService.isEnabled(context))
     }
+    var screenshotCapable by remember {
+        mutableStateOf(RideAutoDetectService.hasScreenshotCapability(context))
+    }
+    val diag by DetectDiagnostics.diag.collectAsStateWithLifecycle()
 
     val updateState by UpdateManager.state.collectAsStateWithLifecycle()
     val remoteConfig by UpdateManager.config.collectAsStateWithLifecycle()
@@ -87,6 +92,8 @@ fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 autoDetectEnabled = RideAutoDetectService.isEnabled(context)
+                screenshotCapable =
+                    RideAutoDetectService.hasScreenshotCapability(context)
                 viewModel.refreshPermissions(context)
             }
         }
@@ -391,6 +398,92 @@ fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
                             "overlay and open inDrive.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText
+                    )
+                }
+            }
+
+            if (autoDetectEnabled && screenshotCapable == false) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "⚠ Ride distance ke liye aik step baqi hai",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = RankHiveYellow
+                        )
+                        Text(
+                            "Auto-detect ON hai lekin screenshot permission " +
+                                "purani hai, is liye Ride wala number nahi " +
+                                "parha ja raha. Settings > Accessibility > " +
+                                "Installed apps > RideDistance auto-detect " +
+                                "ko OFF kar ke dobara ON karein.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedText
+                        )
+                        Button(
+                            onClick = {
+                                try {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    )
+                                } catch (_: Exception) {
+                                    actions.toast("Settings > Accessibility > Installed apps")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RankHiveYellow,
+                                contentColor = AppBackground
+                            ),
+                            shape = RoundedCornerShape(16.dp)
+                        ) { Text("Accessibility settings kholein") }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardBackground),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        "Debug — last detect (${diag.updatedAt})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text("Stage: ${diag.stage}", color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Fare: ${diag.farePkr ?: "—"}  Pickup: " +
+                            "${diag.pickupMeters?.let { (it / 1000).toString() + " km" } ?: "—"}  " +
+                            "Ride: ${diag.rideMeters?.let { (it / 1000).toString() + " km" } ?: "—"} " +
+                            "(${diag.rideSource})",
+                        color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text("Screenshot: ${diag.screenshot}  Attempts: ${diag.attempts}",
+                        color = MutedText, style = MaterialTheme.typography.bodyMedium)
+                    Text("OCR model: ${diag.ocrModel}", color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text("OCR tokens: ${diag.ocrTokens}", color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Screenshot permission: " + when (screenshotCapable) {
+                            true -> "OK"
+                            false -> "MISSING — accessibility OFF/ON karein"
+                            null -> "unknown (service off?)"
+                        },
+                        color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }

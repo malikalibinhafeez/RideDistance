@@ -1,6 +1,7 @@
 package com.ridedistance.app.autodetect
 
 import android.content.Context
+import com.ridedistance.app.data.DetectDiagnostics
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.mlkit.vision.text.TextRecognition
@@ -24,8 +25,22 @@ object OcrModuleInstaller {
             val request = ModuleInstallRequest.newBuilder()
                 .addApi(recognizer)
                 .build()
-            ModuleInstall.getClient(context)
-                .installModules(request)
+            val client = ModuleInstall.getClient(context)
+            client.areModulesAvailable(request)
+                .addOnSuccessListener { response ->
+                    DetectDiagnostics.update {
+                        it.copy(
+                            ocrModel = if (response.areModulesAvailable())
+                                "downloaded" else "NOT downloaded yet"
+                        )
+                    }
+                }
+                .addOnFailureListener { e ->
+                    DetectDiagnostics.update {
+                        it.copy(ocrModel = "check failed: " + e.message)
+                    }
+                }
+            client.installModules(request)
                 .addOnCompleteListener { recognizer.close() }
         } catch (_: Exception) {
             // No Play services / module API unavailable: OCR attempts
