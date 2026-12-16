@@ -22,3 +22,6 @@ keystore.properties
 
 # APKs are distributed through GitHub Releases, not the source repo.
 /dist/
+
+# Decoded at build time from ci/ic_launcher_logo.png.b64
+/app/src/main/res/drawable-nodpi/ic_launcher_logo.png

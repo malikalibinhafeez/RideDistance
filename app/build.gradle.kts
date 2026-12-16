@@ -6,6 +6,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Launcher logo is stored base64-encoded in the repo (ci/ic_launcher_logo.png.b64)
+// and materialized into res/drawable-nodpi at configuration time, same trick
+// as the debug keystore, so the binary never needs a separate upload path.
+val launcherLogo = file("src/main/res/drawable-nodpi/ic_launcher_logo.png")
+if (!launcherLogo.exists()) {
+    launcherLogo.parentFile.mkdirs()
+    val encodedLogo = rootProject.file("ci/ic_launcher_logo.png.b64").readText()
+    launcherLogo.writeBytes(Base64.getMimeDecoder().decode(encodedLogo))
+}
+
 val keystorePropertiesFile = rootProject.file("signing/keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
