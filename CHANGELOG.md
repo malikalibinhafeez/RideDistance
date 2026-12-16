@@ -15,7 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A new offer updates the badge/panel in place; back on the request
   list the badge clears. Panel buttons: one big full-width Minimize
   at the bottom and a corner cross that hides the bubble completely;
-  no Close button next to Minimize to tap by mistake.
+  no Close button next to Minimize to tap by mistake. Panel is more
+  compact (narrower, smaller type) while Minimize/cross tap targets
+  stay large.
 
 ### Fixed
 

@@ -271,8 +271,8 @@ class OverlayService : Service() {
         val density = resources.displayMetrics.density
         // The Compose window may not have remeasured yet right after expanding,
         // so use a conservative size to keep the whole panel on screen.
-        val estimatedWidth = if (expanded.value) (320f * density).toInt() else (88f * density).toInt()
-        val estimatedHeight = if (expanded.value) (420f * density).toInt() else (104f * density).toInt()
+        val estimatedWidth = if (expanded.value) (288f * density).toInt() else (88f * density).toInt()
+        val estimatedHeight = if (expanded.value) (380f * density).toInt() else (104f * density).toInt()
         val width = maxOf(view.width, estimatedWidth)
         val height = maxOf(view.height, estimatedHeight)
         // Clamp the float position (so a drag past the edge does not build

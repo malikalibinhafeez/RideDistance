@@ -183,10 +183,10 @@ fun OverlayUi(
         } else {
             Column(
                 modifier = Modifier
-                    .width(296.dp)
+                    .width(264.dp)
                     .graphicsLayer { this.alpha = alpha }
-                    .background(CardBackground, RoundedCornerShape(18.dp))
-                    .padding(12.dp)
+                    .background(CardBackground, RoundedCornerShape(16.dp))
+                    .padding(10.dp)
             ) {
                 // The drag/tap area is the title side only, NOT the whole
                 // row: with dragAndTap on the Row, a tap on ✕ also reached
@@ -239,11 +239,11 @@ fun OverlayUi(
                 }
 
                 session.message?.let { messageText ->
-                    Text(messageText, color = MutedText, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
+                    Text(messageText, color = MutedText, fontSize = 10.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }
 
                 session.error?.let { errorText ->
-                    Text(errorText, color = DangerRed, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
+                    Text(errorText, color = DangerRed, fontSize = 10.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }
 
                 // One big full-width Minimize: the only bottom
@@ -273,26 +273,26 @@ private fun AddressLine(label: String, value: String?) {
     Text(
         "$label: $value",
         color = MutedText,
-        fontSize = 11.sp,
+        fontSize = 10.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(top = 4.dp)
+        modifier = Modifier.padding(top = 3.dp)
     )
 }
 
 @Composable
 private fun DistanceRow(label: String, value: String, highlight: Boolean = false) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = MutedText, fontSize = 14.sp)
+        Text(label, color = MutedText, fontSize = 13.sp)
         Text(
             value,
             color = if (highlight) RankHiveYellow else Color.White,
             fontWeight = if (highlight) FontWeight.Bold else FontWeight.SemiBold,
-            fontSize = if (highlight) 22.sp else 18.sp
+            fontSize = if (highlight) 20.sp else 16.sp
         )
     }
 }
