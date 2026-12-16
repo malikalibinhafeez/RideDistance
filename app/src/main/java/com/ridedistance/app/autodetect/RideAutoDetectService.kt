@@ -717,6 +717,7 @@ class RideAutoDetectService : AccessibilityService() {
          * re-enabled), every screenshot fails with code 2 and Ride
          * stays blank while everything else looks fine.
          */
+        @android.annotation.SuppressLint("NewApi")
         fun hasScreenshotCapability(context: Context): Boolean? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
             return try {
