@@ -146,4 +146,72 @@ class AutoDetectTextTest {
         assertNull(FareParser.farePerKm(80, null))
         assertNull(FareParser.farePerKm(80, 0.0))
     }
+
+    // ---- OcrDistanceMerge ----
+    // Real device screen 2026-12-16: text tree has pickup "~1,2 km"
+    // and fare, ride distance only in the map bubble "30 min / 12,9 km".
+
+    @Test
+    fun ocrBubbleFillsMissingRide() {
+        val text = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
+        val merged = OcrDistanceMerge.merge(
+            text, listOf("30 min", "12,9 km", "~1,2 km", "PKR200")
+        )
+        assertEquals(1200.0, merged.pickupMeters!!, 0.001)
+        assertEquals(12900.0, merged.rideMeters!!, 0.001)
+    }
+
+    @Test
+    fun ocrBubbleVariantsParse() {
+        val text = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
+        assertEquals(
+            12900.0,
+            OcrDistanceMerge.merge(text, listOf("30 min 12,9 km"))
+                .rideMeters!!, 0.001
+        )
+        assertEquals(
+            12900.0,
+            OcrDistanceMerge.merge(text, listOf("30 min", "12.9 km"))
+                .rideMeters!!, 0.001
+        )
+        assertEquals(
+            11700.0,
+            OcrDistanceMerge.merge(text, listOf("29 min", "11,7km"))
+                .rideMeters!!, 0.001
+        )
+    }
+
+    @Test
+    fun ocrMinutesMisreadStillFindsRide() {
+        // "min" misread removes minutes context; the only OCR token
+        // that is not the pickup value is the ride bubble.
+        val text = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
+        val merged = OcrDistanceMerge.merge(
+            text, listOf("30 mm", "12,9 km", "1,2 km")
+        )
+        assertEquals(12900.0, merged.rideMeters!!, 0.001)
+    }
+
+    @Test
+    fun ocrNeverOverridesTextOrGuesses() {
+        val complete = ScreenDistances(pickupMeters = 1200.0, rideMeters = 12900.0)
+        assertEquals(
+            12900.0,
+            OcrDistanceMerge.merge(complete, listOf("30 min", "9,9 km"))
+                .rideMeters!!, 0.001
+        )
+        val partial = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
+        // OCR found only the pickup value again: no ride invented.
+        assertNull(
+            OcrDistanceMerge.merge(partial, listOf("1,2 km")).rideMeters
+        )
+        // Two unknown tokens: ambiguous, stays blank.
+        assertNull(
+            OcrDistanceMerge.merge(
+                partial, listOf("12,9 km", "4,5 km", "1,2 km")
+            ).rideMeters
+        )
+        // Empty OCR (model not ready / screenshot denied): unchanged.
+        assertNull(OcrDistanceMerge.merge(partial, emptyList()).rideMeters)
+    }
 }

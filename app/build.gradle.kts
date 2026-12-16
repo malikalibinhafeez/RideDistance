@@ -144,6 +144,12 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
+    // Unbundled ML Kit text recognition: the OCR model is downloaded
+    // by Google Play, so the APK stays small. Used on-device only, to
+    // read the ride-distance bubble inDrive draws on its map canvas
+    // (it is not present in the accessibility text tree).
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
 

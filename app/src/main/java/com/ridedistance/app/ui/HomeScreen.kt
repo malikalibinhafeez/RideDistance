@@ -350,9 +350,11 @@ fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
                     Text(
                         "When a ride offer opens in inDrive, RideDistance reads the " +
                             "pickup and drop-off and shows pickup distance, ride " +
-                            "distance and total automatically. " +
-                            "Works only while the overlay is running; addresses are " +
-                            "never stored.",
+                            "distance and total automatically. The ride distance " +
+                            "is drawn on inDrive's map, so when it is missing " +
+                            "from the screen text, one screenshot of the offer " +
+                            "is read on this phone only — never stored or sent. " +
+                            "Works only while the overlay is running.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText
                     )

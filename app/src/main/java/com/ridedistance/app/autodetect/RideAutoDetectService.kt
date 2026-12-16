@@ -3,10 +3,17 @@ package com.ridedistance.app.autodetect
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
 import android.provider.Settings
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
 import kotlinx.coroutines.CoroutineScope
@@ -16,7 +23,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import kotlin.coroutines.resume
 
 /**
  * Auto-detect, the simple way competitor driver-helper apps do it:
@@ -25,11 +35,23 @@ import java.util.Locale
  * ride distance ("2,6 km") and fare ("Accept for PKR80") — and pop
  * the overlay panel open with Pickup / Ride / Total / Fare / Rs-per-km.
  *
- * No geocoding, no routing, no GPS, no network, no screenshot:
- * the panel fills instantly from screen text alone. (An earlier
- * version geocoded the addresses first; real inDrive addresses often
- * are not in OpenStreetMap, so that was slow and frequently showed
- * nothing, so those flows were removed entirely.)
+ * No geocoding, no routing, no GPS, no network: the panel fills
+ * from screen text alone. (An earlier version geocoded the
+ * addresses first; real inDrive addresses often are not in
+ * OpenStreetMap, so that was slow and frequently showed nothing,
+ * so those flows were removed entirely.)
+ *
+ * One exception, learned on a real device (2026-12-16): the ride
+ * distance is not screen text at all — inDrive only draws it in the
+ * Google Maps bubble ("30 min / 12,9 km") on the map canvas, so it
+ * never reaches the accessibility tree. When the text tree gives a
+ * fare + pickup but no ride distance, this service takes ONE
+ * screenshot of the offer screen (Android 11+, before the panel
+ * expands over the bubble) and OCRs it on-device with ML Kit's
+ * unbundled Latin model to read that bubble. The image is processed
+ * in memory, recycled immediately, and never stored or uploaded.
+ * Any failure (old Android, model not downloaded yet, screenshot
+ * denied) falls back to the partial panel exactly as before.
  *
  * Privacy / scope, deliberately narrow:
  * - The accessibility config restricts events to the inDrive package
@@ -54,6 +76,14 @@ class RideAutoDetectService : AccessibilityService() {
     private var lastKey: String? = null
     private var lastSeenAtMs = 0L
 
+    // Screenshot-OCR throttle: at most one attempt per offer (keyed by
+    // addresses + fare + pickup), and never more often than every
+    // few seconds even if offers churn.
+    private var ocrAttemptedKey: String? = null
+    private var lastScreenshotAtMs = 0L
+    private var ocrJob: Job? = null
+    private var recognizer: TextRecognizer? = null
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
         if (pkg != INDRIVE_PACKAGE) return
@@ -74,7 +104,10 @@ class RideAutoDetectService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        ocrJob?.cancel()
         scope.cancel()
+        recognizer?.close()
+        recognizer = null
         super.onDestroy()
     }
 
@@ -126,9 +159,62 @@ class RideAutoDetectService : AccessibilityService() {
         lastKey = key
         lastSeenAtMs = now
 
-        // Show whatever was found, immediately. A missing leg stays
-        // blank with a short note; when its bubble appears on a later
-        // screen update the key changes and the panel refreshes.
+        // Ride distance missing from the text tree (the normal case:
+        // it only exists in the map bubble) -> one screenshot + OCR
+        // attempt BEFORE expanding, so the panel does not cover the
+        // bubble. The panel then opens with the merged numbers, or
+        // with the partial numbers if OCR fails/times out.
+        val offerKey = listOf(
+            normalize(pickupText.orEmpty()),
+            normalize(dropoffText.orEmpty()),
+            fare?.toString().orEmpty(),
+            screen.pickupMeters?.toString().orEmpty()
+        ).joinToString("|")
+        if (screen.rideMeters == null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            offerKey != ocrAttemptedKey &&
+            now - lastScreenshotAtMs >= SCREENSHOT_MIN_INTERVAL_MS
+        ) {
+            ocrAttemptedKey = offerKey
+            lastScreenshotAtMs = now
+            ocrJob?.cancel()
+            ocrJob = scope.launch {
+                val ocrLines = withTimeoutOrNull(OCR_TIMEOUT_MS) {
+                    screenshotOcrLines()
+                }.orEmpty()
+                // A newer offer may have replaced this one meanwhile;
+                // never overwrite it with stale numbers.
+                if (ocrAttemptedKey != offerKey) return@launch
+                val merged = OcrDistanceMerge.merge(screen, ocrLines)
+                if (merged.rideMeters != null) {
+                    // Final key includes the ride leg so the same offer
+                    // staying on screen does not re-trigger anything.
+                    lastKey = listOf(
+                        normalize(pickupText.orEmpty()),
+                        normalize(dropoffText.orEmpty()),
+                        fare?.toString().orEmpty(),
+                        merged.pickupMeters?.toString().orEmpty(),
+                        merged.rideMeters.toString()
+                    ).joinToString("|")
+                    lastSeenAtMs = System.currentTimeMillis()
+                }
+                publish(pickupText, dropoffText, merged, fare)
+            }
+            return
+        }
+
+        publish(pickupText, dropoffText, screen, fare)
+    }
+
+    private fun publish(
+        pickupText: String?,
+        dropoffText: String?,
+        screen: ScreenDistances,
+        fare: Int?
+    ) {
+        if (!OverlayStatusRepository.isRunning.value) return
+        // Show whatever was found. A missing leg stays blank with a
+        // short note rather than a guessed number.
         val complete = screen.pickupMeters != null && screen.rideMeters != null
         RideSessionRepository.setAutoDetected(
             pickupLabel = pickupText,
@@ -144,6 +230,105 @@ class RideAutoDetectService : AccessibilityService() {
         )
         OverlayStatusRepository.requestExpand()
     }
+
+    /**
+     * One screenshot of the current display, OCR'd on-device.
+     * Returns the recognised lines, or empty on any failure. The
+     * bitmap is recycled here and never stored or sent anywhere.
+     * Only the top part of the screen is OCR'd: the map (and its
+     * distance bubble) lives there, the fare card below is already
+     * covered by the text tree.
+     */
+    private suspend fun screenshotOcrLines(): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        val bitmap = takeScreenshotBitmap() ?: return emptyList()
+        val cropped = try {
+            val height = (bitmap.height * MAP_CROP_FRACTION).toInt()
+                .coerceIn(1, bitmap.height)
+            if (height < bitmap.height) {
+                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, height)
+            } else {
+                bitmap
+            }
+        } catch (_: Exception) {
+            bitmap
+        }
+        try {
+            return recognizeLines(cropped)
+        } finally {
+            if (cropped !== bitmap) cropped.recycle()
+            bitmap.recycle()
+        }
+    }
+
+    private suspend fun takeScreenshotBitmap(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { continuation ->
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    androidx.core.content.ContextCompat.getMainExecutor(this),
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(result: ScreenshotResult) {
+                            val buffer = result.hardwareBuffer
+                            val bitmap = try {
+                                Bitmap.wrapHardwareBuffer(
+                                    buffer,
+                                    result.colorSpace
+                                )?.copy(Bitmap.Config.ARGB_8888, false)
+                            } catch (_: Exception) {
+                                null
+                            } finally {
+                                buffer.close()
+                            }
+                            if (continuation.isActive) {
+                                continuation.resume(bitmap)
+                            } else {
+                                bitmap?.recycle()
+                            }
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (continuation.isActive) {
+                                continuation.resume(null)
+                            }
+                        }
+                    }
+                )
+            } catch (_: Exception) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
+    }
+
+    private suspend fun recognizeLines(bitmap: Bitmap): List<String> =
+        suspendCancellableCoroutine { continuation ->
+            try {
+                val client = recognizer ?: TextRecognition.getClient(
+                    TextRecognizerOptions.DEFAULT_OPTIONS
+                ).also { recognizer = it }
+                client.process(InputImage.fromBitmap(bitmap, 0))
+                    .addOnSuccessListener { text ->
+                        if (continuation.isActive) {
+                            continuation.resume(
+                                text.textBlocks.flatMap { block ->
+                                    block.lines.map { it.text }
+                                }
+                            )
+                        }
+                    }
+                    .addOnFailureListener {
+                        // Includes "model not downloaded yet" on first
+                        // use; the partial panel shows as before and a
+                        // later offer retries once Play has the model.
+                        if (continuation.isActive) {
+                            continuation.resume(emptyList())
+                        }
+                    }
+            } catch (_: Exception) {
+                if (continuation.isActive) continuation.resume(emptyList())
+            }
+        }
 
     /**
      * Visible text + content descriptions in reading order (top, then
@@ -215,6 +400,9 @@ class RideAutoDetectService : AccessibilityService() {
         const val INDRIVE_PACKAGE = "sinet.startup.inDriver"
 
         private const val DEBOUNCE_MS = 250L
+        private const val SCREENSHOT_MIN_INTERVAL_MS = 3_000L
+        private const val OCR_TIMEOUT_MS = 1_500L
+        private const val MAP_CROP_FRACTION = 0.65
         private const val DEDUPE_WINDOW_MS = 2 * 60_000L
         private const val MAX_NODES = 400
         private const val MAX_LINES = 120

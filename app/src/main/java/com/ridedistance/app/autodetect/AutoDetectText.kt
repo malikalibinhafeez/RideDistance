@@ -145,3 +145,66 @@ object FareParser {
         return farePkr / (totalMeters / 1000.0)
     }
 }
+
+/**
+ * Merges distances from the accessibility text tree with distances
+ * OCR'd from a screenshot of the same offer screen.
+ *
+ * Why OCR at all: on the real inDrive screen the pickup distance
+ * ("~1,2 km") is a text node, but the ride distance only exists in
+ * the Google Maps bubble ("30 min / 12,9 km") drawn on the map
+ * canvas — it never appears in the accessibility tree (verified on
+ * device 2026-12-16: Pickup + Fare correct, Ride/Total blank).
+ * Geocoding the addresses instead was tested and fails on most real
+ * inDrive addresses, so the bubble is read by on-device OCR.
+ *
+ * Text values win (they are exact); OCR only fills a missing ride
+ * leg, and only when the value is sane and differs from the pickup.
+ */
+object OcrDistanceMerge {
+
+    private val distanceRegex = Regex(
+        "(?<![\\d.,])(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private const val MIN_RIDE_METERS = 100.0
+    private const val MAX_RIDE_METERS = 200_000.0
+
+    fun merge(text: ScreenDistances, ocrLines: List<String>): ScreenDistances {
+        if (text.rideMeters != null) return text
+        val ocr = ScreenDistanceParser.parse(ocrLines)
+        var ride = ocr.rideMeters
+        if (ride == null) {
+            // OCR may misread the bubble's "min" (e.g. "30 mm"), which
+            // removes the minutes context the parser needs. Fall back
+            // to the token set: if exactly one distinct distance on
+            // the OCR'd screen is not the pickup value, that is the
+            // ride bubble. Two or more unknowns stay blank.
+            val tokens = ocrLines.flatMap { line ->
+                distanceRegex.findAll(line).mapNotNull { match ->
+                    val value = match.groupValues[1].replace(',', '.')
+                        .toDoubleOrNull() ?: return@mapNotNull null
+                    val meters = if (match.groupValues[2]
+                            .equals("km", ignoreCase = true)
+                    ) value * 1000.0 else value
+                    meters.takeIf { it in MIN_RIDE_METERS..MAX_RIDE_METERS }
+                }
+            }.distinct()
+            val pickup = text.pickupMeters ?: ocr.pickupMeters
+            val unknown = tokens.filter { token ->
+                pickup == null || kotlin.math.abs(token - pickup) > 1.0
+            }
+            if (unknown.size == 1) ride = unknown.single()
+        }
+        val saneRide = ride?.takeIf { candidate ->
+            candidate in MIN_RIDE_METERS..MAX_RIDE_METERS &&
+                (text.pickupMeters == null ||
+                    kotlin.math.abs(candidate - text.pickupMeters) > 1.0)
+        }
+        return ScreenDistances(
+            pickupMeters = text.pickupMeters ?: ocr.pickupMeters,
+            rideMeters = saneRide
+        )
+    }
+}

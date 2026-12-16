@@ -183,12 +183,15 @@ numbers are invented.
 ## Privacy and data use
 
 - No login, account, Firebase, analytics, or server-side ride storage.
-- OCR runs locally with the bundled Google ML Kit text model.
-- Screenshots are kept only in memory, processed once, and recycled immediately.
-- No continuous screen recording and no continuous GPS polling.
+- Auto-detect reads the inDrive offer screen text only while the overlay is
+  running. The ride distance is drawn on inDrive's map (not in the screen
+  text), so when it is missing, one screenshot of the offer screen is taken
+  and OCR'd on-device (ML Kit unbundled model, delivered by Google Play) to
+  read that bubble. The image is kept only in memory, processed once, and
+  recycled immediately — never stored or uploaded.
+- No continuous screen recording and no GPS polling.
 - Preferences are stored in DataStore; ride details are not persisted.
-- OSRM and Nominatim are the only network services used by default. Both base URLs can be
-  changed in Settings → Services (advanced).
+- The only network use is the GitHub update check / remote config.
 
 ## Technical notes
 

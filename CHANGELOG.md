@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Ride distance / total / Rs-per-km were blank on a real device: inDrive
+  draws the ride distance only in the Google Maps bubble ("30 min /
+  12,9 km") on the map canvas, so it never appears in the accessibility
+  text tree (pickup and fare were correct). When the ride leg is missing
+  from the text, auto-detect now takes one screenshot of the offer screen
+  before the panel expands and OCRs the bubble on-device (ML Kit
+  unbundled Latin model via Google Play, so the APK stays small; Android
+  11+). The image is processed in memory and recycled, never stored or
+  uploaded; any failure falls back to the previous partial panel.
+
 ### Removed
 
 - Dead code from the pre-simplification app, now that auto-detect reads
