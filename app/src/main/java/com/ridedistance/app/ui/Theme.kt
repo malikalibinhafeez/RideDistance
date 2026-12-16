@@ -10,28 +10,31 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val AccentGreen = Color(0xFF34D399)
-val WarningAmber = Color(0xFFFBBF24)
+// RankHive brand palette: bold honey yellow on near-black.
+// RideDistance is a free project by RankHive (rankhive.website).
+// Text/icons placed on the yellow must be black for contrast.
+val RankHiveYellow = Color(0xFFFFC400)
+val WarningAmber = Color(0xFFFF8A00)
 
 val DangerRed = Color(0xFFFF6B6B)
-val AppBackground = Color(0xFF0E1114)
-val CardBackground = Color(0xFF181D22)
-val MutedText = Color(0xFFAAB4B4)
+val AppBackground = Color(0xFF0A0A0A)
+val CardBackground = Color(0xFF161616)
+val MutedText = Color(0xFFB8B8B8)
 
 private val DarkColors = darkColorScheme(
-    primary = AccentGreen,
-    onPrimary = AppBackground,
-    secondary = Color(0xFF60A5FA),
-    onSecondary = AppBackground,
+    primary = RankHiveYellow,
+    onPrimary = Color.Black,
+    secondary = Color(0xFFE8D48B),
+    onSecondary = Color.Black,
     error = DangerRed,
     onError = Color.White,
     background = AppBackground,
-    onBackground = Color(0xFFF2F5F4),
+    onBackground = Color(0xFFFFFFFF),
     surface = CardBackground,
-    onSurface = Color(0xFFF2F5F4),
-    surfaceVariant = Color(0xFF20272D),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF1F1F1F),
     onSurfaceVariant = MutedText,
-    outline = Color(0xFF35404A)
+    outline = Color(0xFF3A3A3A)
 )
 
 private val AppTypography = Typography(

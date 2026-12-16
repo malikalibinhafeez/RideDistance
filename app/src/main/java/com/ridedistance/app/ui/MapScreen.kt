@@ -206,7 +206,7 @@ fun MapScreen(navController: NavController, actions: AppActions) {
                     Text("Drop-off: ${session.dropoff?.displayName ?: "not set"}", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                     Text("Pickup distance  ${FormatUtils.formatDistance(session.pickupDistanceMeters, format)}", fontWeight = FontWeight.SemiBold)
                     Text("Drop-off distance  ${FormatUtils.formatDistance(session.dropoffDistanceMeters, format)}", fontWeight = FontWeight.SemiBold)
-                    Text("Total  ${FormatUtils.formatDistance(session.totalDistanceMeters, format)}", color = AccentGreen, fontWeight = FontWeight.Bold)
+                    Text("Total  ${FormatUtils.formatDistance(session.totalDistanceMeters, format)}", color = RankHiveYellow, fontWeight = FontWeight.Bold)
                     Button(onClick = { viewModel.calculate(context) }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (session.isCalculating) "Calculating…" else "Calculate road distance")
                     }
@@ -228,7 +228,7 @@ fun MapScreen(navController: NavController, actions: AppActions) {
 @Composable
 private fun TargetChip(label: String, selected: Boolean, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick) {
-        Text(if (selected) "● $label" else label, color = if (selected) AccentGreen else MaterialTheme.colorScheme.onSurface)
+        Text(if (selected) "● $label" else label, color = if (selected) RankHiveYellow else MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -302,7 +302,7 @@ private fun syncMapOverlays(
         val points = session.routePoints.map { GeoPoint(it.latitude, it.longitude) }
         val line = Polyline(mapView)
         line.setPoints(points)
-        line.setColor(AccentGreen.toArgb())
+        line.setColor(RankHiveYellow.toArgb())
         line.setWidth(8f)
         mapView.overlays.add(line)
     }

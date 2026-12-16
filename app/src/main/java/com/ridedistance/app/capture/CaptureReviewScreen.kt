@@ -35,7 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ridedistance.app.data.RideSessionRepository
 import com.ridedistance.app.data.model.MapTarget
 import com.ridedistance.app.data.model.Place
-import com.ridedistance.app.ui.AccentGreen
+import com.ridedistance.app.ui.RankHiveYellow
 import com.ridedistance.app.ui.CardBackground
 import com.ridedistance.app.ui.ErrorBanner
 import com.ridedistance.app.ui.MutedText
@@ -153,7 +153,7 @@ private fun AddressEditor(
             Text(
                 if (selected != null) "$title ✓" else title,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (selected != null) AccentGreen else MaterialTheme.colorScheme.onSurface
+                color = if (selected != null) RankHiveYellow else MaterialTheme.colorScheme.onSurface
             )
             OutlinedTextField(
                 value = query,
@@ -171,7 +171,7 @@ private fun AddressEditor(
                     onSearch()
                 }) { Text("Search matches") }
                 if (selected != null) {
-                    Text("Selected: ${selected.displayName}", color = AccentGreen, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    Text("Selected: ${selected.displayName}", color = RankHiveYellow, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                 }
             }
             results.take(5).forEach { place ->

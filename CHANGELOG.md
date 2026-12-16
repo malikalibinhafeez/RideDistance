@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Re-themed to the RankHive brand (black + honey yellow): app theme, overlay
+  panel, launcher icon (yellow hexagon with lightning arrow) and map markers.
+  Home screen and overlay now carry "free by RankHive" branding with a link to
+  rankhive.website. RideDistance is a free project by RankHive; not affiliated
+  with inDrive.
+
 ### Added
 
 - MIT license.

@@ -50,7 +50,7 @@ import com.ridedistance.app.R
 import com.ridedistance.app.autodetect.FareParser
 import com.ridedistance.app.data.RideSession
 import com.ridedistance.app.data.model.DistanceFormat
-import com.ridedistance.app.ui.AccentGreen
+import com.ridedistance.app.ui.RankHiveYellow
 import com.ridedistance.app.ui.AppBackground
 import com.ridedistance.app.ui.CardBackground
 import com.ridedistance.app.ui.DangerRed
@@ -143,7 +143,7 @@ fun OverlayUi(
                     .size(bubbleSizeDp.dp)
                     .graphicsLayer { this.alpha = alpha }
                     .clip(CircleShape)
-                    .background(AccentGreen)
+                    .background(RankHiveYellow)
                     .dragAndTap(onDrag, onDragEnd) { onAction(OverlayAction.TOGGLE) },
                 contentAlignment = Alignment.Center
             ) {
@@ -176,7 +176,7 @@ fun OverlayUi(
                             .dragAndTap(onDrag, onDragEnd) { onAction(OverlayAction.MINIMIZE) }
                             .padding(vertical = 6.dp)
                     ) {
-                        Text("RideDistance", fontWeight = FontWeight.Bold, color = AccentGreen)
+                        Text("RideDistance", fontWeight = FontWeight.Bold, color = RankHiveYellow)
                     }
                     Text(
                         "✕",
@@ -226,6 +226,15 @@ fun OverlayUi(
                     SmallOutlined("Minimize", Modifier.weight(1f)) { onAction(OverlayAction.MINIMIZE) }
                     SmallOutlined("Close", Modifier.weight(1f)) { onAction(OverlayAction.CLOSE) }
                 }
+
+                Text(
+                    "Free by RankHive",
+                    color = RankHiveYellow.copy(alpha = 0.75f),
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(top = 6.dp)
+                )
             }
         }
     }
@@ -254,7 +263,7 @@ private fun DistanceRow(label: String, value: String, highlight: Boolean = false
         Text(label, color = MutedText, fontSize = 14.sp)
         Text(
             value,
-            color = if (highlight) AccentGreen else Color.White,
+            color = if (highlight) RankHiveYellow else Color.White,
             fontWeight = if (highlight) FontWeight.Bold else FontWeight.SemiBold,
             fontSize = if (highlight) 22.sp else 18.sp
         )

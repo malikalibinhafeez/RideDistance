@@ -99,8 +99,8 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("RideDistance", fontWeight = FontWeight.Bold)
-                        Text("  •  bike riders", color = MutedText, style = MaterialTheme.typography.bodyMedium)
+                        Text("RideDistance", fontWeight = FontWeight.Bold, color = RankHiveYellow)
+                        Text("  •  free by RankHive", color = MutedText, style = MaterialTheme.typography.bodyMedium)
                     }
                 },
                 actions = {
@@ -203,7 +203,7 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                     Button(
                         onClick = actions.startOverlay,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
+                        colors = ButtonDefaults.buttonColors(containerColor = RankHiveYellow, contentColor = AppBackground),
                         shape = RoundedCornerShape(16.dp)
                         // Always enabled: if the service is running but the
                         // bubble failed to show (seen on MIUI), tapping Start
@@ -261,7 +261,7 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
+                        colors = ButtonDefaults.buttonColors(containerColor = RankHiveYellow, contentColor = AppBackground),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Text(
@@ -341,6 +341,36 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
             }
 
             session.error?.let { ErrorBanner(it) }
+
+            // Branding: RideDistance is a free RankHive project.
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    "A free project by RankHive",
+                    color = RankHiveYellow,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://rankhive.website/"))
+                            )
+                        } catch (_: Exception) {
+                            actions.toast("rankhive.website")
+                        }
+                    }
+                ) { Text("rankhive.website") }
+                Text(
+                    "RideDistance is a free project by RankHive. Not affiliated with inDrive.",
+                    color = MutedText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -358,13 +388,13 @@ private fun StatusRow(
         Icon(
             imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
             contentDescription = null,
-            tint = if (granted) AccentGreen else MutedText,
+            tint = if (granted) RankHiveYellow else MutedText,
             modifier = Modifier.size(20.dp)
         )
         Text(label, style = MaterialTheme.typography.bodyLarge)
         Text(
             if (granted) readyText else neededText,
-            color = if (granted) AccentGreen else neededColor,
+            color = if (granted) RankHiveYellow else neededColor,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(start = 4.dp)
         )

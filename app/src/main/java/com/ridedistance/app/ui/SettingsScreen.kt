@@ -256,7 +256,7 @@ private fun SettingSlider(
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
-            Text(valueLabel, color = AccentGreen, style = MaterialTheme.typography.bodyMedium)
+            Text(valueLabel, color = RankHiveYellow, style = MaterialTheme.typography.bodyMedium)
         }
         Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.fillMaxWidth())
     }
