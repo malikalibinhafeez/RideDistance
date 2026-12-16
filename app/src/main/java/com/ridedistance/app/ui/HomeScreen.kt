@@ -534,6 +534,13 @@ fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
+                    "Anonymous install counting: the app sends only a random " +
+                        "install ID, app version and date so we know how many " +
+                        "riders use it. No name, phone or location is sent.",
+                    color = MutedText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
                     "Version ${UpdateManager.currentVersion}",
                     color = MutedText,
                     style = MaterialTheme.typography.bodyMedium

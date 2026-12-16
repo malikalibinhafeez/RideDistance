@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Anonymous install/active counting (v1.2.1): first-open and
+  once-a-day ping with only a random install ID, app version, event
+  type and date to rankhive.website, so installs and daily active
+  riders can be counted. No name, phone, location or device
+  identifiers; disclosed on Home and in the README; remote-config
+  `analyticsEnabled` kill-switch.
+
 ### Fixed
 
 - Ride distance blank/wrong on most offers (forensic fix): the

@@ -40,6 +40,9 @@ object SettingsRepository {
     private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     private val KEY_CACHED_REMOTE_CONFIG = stringPreferencesKey("cached_remote_config")
     private val KEY_DISMISSED_ANNOUNCEMENT = stringPreferencesKey("dismissed_announcement")
+    private val KEY_INSTALL_ID = stringPreferencesKey("anonymous_install_id")
+    private val KEY_FIRST_OPEN_SENT = booleanPreferencesKey("first_open_sent")
+    private val KEY_LAST_DAILY_ACTIVE = stringPreferencesKey("last_daily_active_date")
 
     @Volatile
     private var store: DataStore<Preferences>? = null
@@ -123,6 +126,29 @@ object SettingsRepository {
 
     suspend fun setDismissedAnnouncement(text: String) = edit { prefs ->
         prefs[KEY_DISMISSED_ANNOUNCEMENT] = text
+    }
+
+    // ---- Anonymous install counting (no personal data) ----
+
+    suspend fun getOrCreateInstallId(generate: () -> String): String {
+        preferences().map { it[KEY_INSTALL_ID] }.first()?.let { return it }
+        val created = generate()
+        edit { prefs -> prefs[KEY_INSTALL_ID] = created }
+        return created
+    }
+
+    suspend fun getFirstOpenSent(): Boolean =
+        preferences().map { it[KEY_FIRST_OPEN_SENT] ?: false }.first()
+
+    suspend fun setFirstOpenSent(value: Boolean) = edit { prefs ->
+        prefs[KEY_FIRST_OPEN_SENT] = value
+    }
+
+    suspend fun getLastDailyActiveDate(): String? =
+        preferences().map { it[KEY_LAST_DAILY_ACTIVE] }.first()
+
+    suspend fun setLastDailyActiveDate(value: String) = edit { prefs ->
+        prefs[KEY_LAST_DAILY_ACTIVE] = value
     }
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {

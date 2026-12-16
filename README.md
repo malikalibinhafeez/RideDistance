@@ -182,7 +182,13 @@ numbers are invented.
 
 ## Privacy and data use
 
-- No login, account, Firebase, analytics, or server-side ride storage.
+- No login or account, and no server-side ride storage.
+- Anonymous install/active counting (v1.2.1+): on first open and once a
+  day the app sends only a random install ID generated in the app, the
+  app version, the event type and the date to
+  `https://rankhive.website/api/ridedistance/ping`, so installs and daily
+  active riders can be counted. No name, phone, location or device
+  identifiers. Remote config `analyticsEnabled` can switch it off.
 - Auto-detect reads the inDrive offer screen text only while the overlay is
   running. The ride distance is drawn on inDrive's map (not in the screen
   text), so when it is missing, one screenshot of the offer screen is taken
@@ -191,7 +197,8 @@ numbers are invented.
   recycled immediately — never stored or uploaded.
 - No continuous screen recording and no GPS polling.
 - Preferences are stored in DataStore; ride details are not persisted.
-- The only network use is the GitHub update check / remote config.
+- Other network use is the GitHub update check / remote config and the
+  anonymous counting ping above.
 
 ## Technical notes
 
