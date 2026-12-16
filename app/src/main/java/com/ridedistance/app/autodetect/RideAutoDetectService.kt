@@ -288,7 +288,7 @@ class RideAutoDetectService : AccessibilityService() {
                         )
                         DetectDiagnostics.update {
                             it.copy(
-                                ocrTokens = describeTokens(bubbles),
+                                ocrTokens = describeTokens(bubbles.orEmpty()),
                                 rideMeters = merged.rideMeters,
                                 rideSource = if (merged.rideMeters != null)
                                     "OCR bubble" else "none yet",
