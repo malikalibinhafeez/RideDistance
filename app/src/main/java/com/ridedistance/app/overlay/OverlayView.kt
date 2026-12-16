@@ -3,17 +3,13 @@ package com.ridedistance.app.overlay
 import android.content.Context
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,8 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -53,17 +47,23 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ridedistance.app.R
+import com.ridedistance.app.autodetect.BubbleBadge
+import com.ridedistance.app.autodetect.FareParser
+import com.ridedistance.app.autodetect.RsKmCue
+import com.ridedistance.app.autodetect.RsKmCueClassifier
 import com.ridedistance.app.data.RideSession
 import com.ridedistance.app.data.model.DistanceFormat
-import com.ridedistance.app.ui.AccentGreen
+import com.ridedistance.app.ui.RankHiveYellow
 import com.ridedistance.app.ui.AppBackground
 import com.ridedistance.app.ui.CardBackground
 import com.ridedistance.app.ui.DangerRed
 import com.ridedistance.app.ui.MutedText
 import com.ridedistance.app.ui.RideDistanceTheme
 import com.ridedistance.app.utils.FormatUtils
+import kotlinx.coroutines.CancellationException
+import java.util.Locale
 
-enum class OverlayAction { TOGGLE, CAPTURE, CALCULATE, MANUAL, MAP, MINIMIZE, CLOSE }
+enum class OverlayAction { TOGGLE, MINIMIZE, CLOSE }
 
 /**
  * Hosts a ComposeView in a normal FrameLayout. ComposeView itself is final, and
@@ -91,6 +91,16 @@ class OverlayViewHost(context: Context) : FrameLayout(context) {
     private val composeView = ComposeView(context)
 
     init {
+        // Owners must be set on this root host view, not only on the
+        // ComposeView: ComposeView.onAttachedToWindow resolves the
+        // ViewTreeLifecycleOwner from its parent chain, and with the tags
+        // only on the ComposeView itself the lookup fails with
+        // "ViewTreeLifecycleOwner not found" the moment WindowManager
+        // attaches the overlay (crash seen on Redmi 10C / MIUI, bubble
+        // never appears). Set them on both to be safe.
+        setViewTreeLifecycleOwner(lifecycleOwner)
+        setViewTreeViewModelStoreOwner(viewModelStoreOwner)
+        setViewTreeSavedStateRegistryOwner(savedStateOwner)
         composeView.setViewTreeLifecycleOwner(lifecycleOwner)
         composeView.setViewTreeViewModelStoreOwner(viewModelStoreOwner)
         composeView.setViewTreeSavedStateRegistryOwner(savedStateOwner)
@@ -105,7 +115,12 @@ class OverlayViewHost(context: Context) : FrameLayout(context) {
         composeView.setContent(content)
     }
 
+    private var destroyed = false
+
     fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        composeView.disposeComposition()
         lifecycleOwner.handle(Lifecycle.Event.ON_PAUSE)
         lifecycleOwner.handle(Lifecycle.Event.ON_STOP)
         lifecycleOwner.handle(Lifecycle.Event.ON_DESTROY)
@@ -113,7 +128,6 @@ class OverlayViewHost(context: Context) : FrameLayout(context) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OverlayUi(
     expanded: Boolean,
@@ -122,113 +136,138 @@ fun OverlayUi(
     alpha: Float,
     bubbleSizeDp: Float,
     onAction: (OverlayAction) -> Unit,
-    onDrag: (Float, Float) -> Unit
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit
 ) {
     RideDistanceTheme {
         if (!expanded) {
-            Box(
+            // Bubble only: the panel opens on tap, never by itself.
+            // When a ride is detected the badge under the bubble
+            // shows Rs/km (or the fare) so the rider can decide
+            // without opening anything.
+            val badge = BubbleBadge.label(
+                session.farePkr, session.totalDistanceMeters
+            )
+            val badgeColor = rsKmColor(
+                FareParser.farePerKm(session.farePkr, session.totalDistanceMeters)
+            )
+            Column(
                 modifier = Modifier
-                    .size(bubbleSizeDp.dp)
                     .graphicsLayer { this.alpha = alpha }
-                    .clip(CircleShape)
-                    .background(AccentGreen)
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            onDrag(dragAmount.x, dragAmount.y)
-                        }
-                    }
-                    .combinedClickable(
-                        onClick = { onAction(OverlayAction.CAPTURE) },
-                        onLongClick = { onAction(OverlayAction.TOGGLE) }
-                    ),
-                contentAlignment = Alignment.Center
+                    .dragAndTap(onDrag, onDragEnd) { onAction(OverlayAction.TOGGLE) },
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_launcher),
-                    contentDescription = "Read the current ride. Hold to open the panel.",
-                    tint = AppBackground,
-                    modifier = Modifier.size((bubbleSizeDp * 0.55f).dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(bubbleSizeDp.dp)
+                        .clip(CircleShape)
+                        .background(RankHiveYellow),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_launcher),
+                        contentDescription = "Open RideDistance",
+                        tint = AppBackground,
+                        modifier = Modifier.size((bubbleSizeDp * 0.55f).dp)
+                    )
+                }
+                if (badge != null) {
+                    Text(
+                        badge,
+                        color = badgeColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .background(AppBackground, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         } else {
             Column(
                 modifier = Modifier
-                    .width(296.dp)
+                    .width(264.dp)
                     .graphicsLayer { this.alpha = alpha }
-                    .background(CardBackground, RoundedCornerShape(18.dp))
-                    .padding(12.dp)
+                    .background(CardBackground, RoundedCornerShape(16.dp))
+                    .padding(10.dp)
             ) {
+                // The drag/tap area is the title side only, NOT the whole
+                // row: with dragAndTap on the Row, a tap on ✕ also reached
+                // the row gesture and fired MINIMIZE as well as CLOSE.
+                // Now ✕ only closes and the title area only minimizes.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "RideDistance",
-                        fontWeight = FontWeight.Bold,
-                        color = AccentGreen,
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .dragAndTap(onDrag) { onAction(OverlayAction.MINIMIZE) }
-                            .padding(vertical = 2.dp)
-                    )
-                    Text(
-                        "✕",
-                        color = MutedText,
+                            .dragAndTap(onDrag, onDragEnd) { onAction(OverlayAction.MINIMIZE) }
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text("RideDistance", fontWeight = FontWeight.Bold, color = RankHiveYellow)
+                    }
+                    // Corner cross: hides the bubble completely
+                    // (stops the overlay). Kept far from Minimize
+                    // at the bottom so it is not tapped by mistake;
+                    // 48dp tap target, visually just a cross.
+                    Box(
                         modifier = Modifier
-                            .clickable { onAction(OverlayAction.CLOSE) }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .size(48.dp)
+                            .clickable { onAction(OverlayAction.CLOSE) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("✕", color = MutedText, fontSize = 18.sp)
+                    }
+                }
+
+
+                // Simple panel, like other driver-helper apps: the
+                // numbers big, addresses small, no action buttons.
+                AddressLine("Pickup", session.pickupLabel)
+                AddressLine("Drop-off", session.dropoffLabel)
+
+                DistanceRow("Pickup", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
+                DistanceRow("Ride", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))
+                DistanceRow("Total", FormatUtils.formatDistance(session.totalDistanceMeters, format), highlight = true)
+                session.farePkr?.let { fare ->
+                    DistanceRow("Fare", "PKR $fare")
+                }
+                FareParser.farePerKm(session.farePkr, session.totalDistanceMeters)?.let { perKm ->
+                    DistanceRow(
+                        "Rs/km",
+                        String.format(Locale.US, "%.1f", perKm),
+                        highlight = true,
+                        valueColor = rsKmColor(perKm)
                     )
                 }
 
-                if (session.demoMode) {
-                    Text("DEMO — sample locations", color = DangerRed, fontSize = 11.sp)
+                session.message?.let { messageText ->
+                    Text(messageText, color = MutedText, fontSize = 10.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }
-
-                AddressLine("Pickup", session.pickup?.displayName)
-                AddressLine("Drop-off", session.dropoff?.displayName)
-
-                DistanceRow("Pickup Distance", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
-                DistanceRow("Drop-off Distance", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))
-                DistanceRow("Total Distance", FormatUtils.formatDistance(session.totalDistanceMeters, format), highlight = true)
 
                 session.error?.let { errorText ->
-                    Text(
-                        errorText,
-                        color = DangerRed,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                } ?: session.message?.let { infoText ->
-                    Text(
-                        infoText,
-                        color = MutedText,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
+                    Text(errorText, color = DangerRed, fontSize = 10.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }
 
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton("Read ride & calculate", Modifier.weight(1f)) { onAction(OverlayAction.CAPTURE) }
-                    SmallButton("Manual Edit", Modifier.weight(1f)) { onAction(OverlayAction.MANUAL) }
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton(
-                        text = if (session.isCalculating) "Calculating…" else "Calculate",
-                        modifier = Modifier.weight(1f),
-                        enabled = !session.isCalculating
-                    ) { onAction(OverlayAction.CALCULATE) }
-                    SmallButton("Show Route", Modifier.weight(1f)) { onAction(OverlayAction.MAP) }
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallOutlined("Minimize", Modifier.weight(1f)) { onAction(OverlayAction.MINIMIZE) }
-                    SmallOutlined("Close", Modifier.weight(1f)) { onAction(OverlayAction.CLOSE) }
-                }
+                // One big full-width Minimize: the only bottom
+                // button, so there is no Close next to it to tap
+                // by mistake. Closing is the corner cross above.
+                SmallOutlined(
+                    "Minimize",
+                    Modifier.fillMaxWidth().padding(top = 10.dp).height(56.dp)
+                ) { onAction(OverlayAction.MINIMIZE) }
+
+                Text(
+                    "Free by RankHive",
+                    color = RankHiveYellow.copy(alpha = 0.75f),
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(top = 6.dp)
+                )
             }
         }
     }
@@ -236,84 +275,119 @@ fun OverlayUi(
 
 @Composable
 private fun AddressLine(label: String, value: String?) {
+    if (value.isNullOrBlank()) return
     Text(
-        "$label: ${value ?: "not set"}",
-        color = if (value == null) MutedText else Color.White,
-        fontSize = 12.sp,
+        "$label: $value",
+        color = MutedText,
+        fontSize = 10.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(top = 4.dp)
+        modifier = Modifier.padding(top = 3.dp)
     )
 }
 
 @Composable
-private fun DistanceRow(label: String, value: String, highlight: Boolean = false) {
+private fun DistanceRow(
+    label: String,
+    value: String,
+    highlight: Boolean = false,
+    valueColor: Color? = null
+) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = MutedText, fontSize = 12.sp)
+        Text(label, color = MutedText, fontSize = 13.sp)
         Text(
             value,
-            color = if (highlight) AccentGreen else Color.White,
+            color = valueColor ?: if (highlight) RankHiveYellow else Color.White,
             fontWeight = if (highlight) FontWeight.Bold else FontWeight.SemiBold,
-            fontSize = if (highlight) 18.sp else 15.sp
+            fontSize = if (highlight) 20.sp else 16.sp
         )
     }
 }
 
 @Composable
-private fun SmallButton(
-    text: String,
-    modifier: Modifier,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.height(38.dp),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
-        shape = RoundedCornerShape(10.dp)
-    ) { Text(text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-}
-
-@Composable
 private fun SmallOutlined(text: String, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier.height(34.dp),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(10.dp)
-    ) {
-        Text(text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    OutlinedButton(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(12.dp)) {
+        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }
 
-private fun Modifier.dragAndTap(onDrag: (Float, Float) -> Unit, onTap: () -> Unit) = pointerInput(Unit) {
+/**
+ * Drag-or-tap for the bubble and the panel header. Movement below the
+ * system touch slop is a tap; past it, drag deltas are reported as floats
+ * (the service accumulates them, so sub-pixel motion is not truncated).
+ * When the slop is first crossed the full accumulated offset is sent, so
+ * the overlay does not lag behind the finger by the slop distance.
+ * [onDragEnd] fires exactly once after a drag finishes — on release or on
+ * cancellation — so the caller can persist the final position then, and
+ * only then. A cancelled gesture never fires [onTap].
+ *
+ * pointerInput(Unit) on purpose: the callbacks capture the service, and
+ * keying on the lambdas would restart (cancel) the detector whenever a
+ * recomposition creates new lambda instances, possibly mid-drag.
+ */
+private fun Modifier.dragAndTap(
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onTap: () -> Unit
+) = pointerInput(Unit) {
+    val touchSlop = viewConfiguration.touchSlop
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
+        val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Initial)
         var total = Offset.Zero
-        var moved = false
-        var stillPressed = true
-        while (stillPressed) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { it.id == down.id }
-            if (change == null) {
-                stillPressed = false
-                continue
+        var dragging = false
+        var canceled = false
+        var dragEndFired = false
+        fun finishDrag() {
+            if (dragging && !dragEndFired) {
+                dragEndFired = true
+                onDragEnd()
             }
-            val delta = change.position - change.previousPosition
-            total += delta
-            if (!moved && total.getDistance() > 6f) moved = true
-            if (moved) {
-                onDrag(delta.x, delta.y)
-                change.consume()
-            }
-            stillPressed = event.changes.any { it.pressed }
         }
-        if (!moved) onTap()
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null) {
+                    // Pointer vanished without an up: treat as cancellation.
+                    canceled = true
+                    break
+                }
+                if (event.changes.any { it.id != down.id && it.pressed }) {
+                    // A second finger landed: not a tap, stop dragging.
+                    canceled = true
+                    break
+                }
+                val delta = change.position - change.previousPosition
+                total += delta
+                if (!dragging && total.getDistance() > touchSlop) {
+                    dragging = true
+                    onDrag(total.x, total.y)
+                } else if (dragging && delta != Offset.Zero) {
+                    onDrag(delta.x, delta.y)
+                }
+                if (dragging) change.consume()
+                if (!change.pressed) break
+            }
+        } catch (e: CancellationException) {
+            // System/parent cancelled the gesture (e.g. ACTION_CANCEL,
+            // window losing the touch stream). Persist a drag in progress,
+            // but never report it as a tap.
+            finishDrag()
+            throw e
+        }
+        finishDrag()
+        if (!dragging && !canceled) onTap()
     }
 }
+
+/** Subtle Rs/km colour cue, shared by bubble badge and panel row. */
+private fun rsKmColor(perKm: Double?): Color =
+    when (RsKmCueClassifier.classify(perKm)) {
+        RsKmCue.GOOD -> Color(0xFF8FE388)
+        RsKmCue.NEUTRAL -> RankHiveYellow
+        RsKmCue.LOW -> Color(0xFFFF8A80)
+    }

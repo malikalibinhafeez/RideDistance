@@ -9,28 +9,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,46 +39,79 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavController
+import com.ridedistance.app.autodetect.RideAutoDetectService
+import com.ridedistance.app.update.UpdateManager
+import com.ridedistance.app.update.VersionCompare
+import kotlinx.coroutines.launch
+import com.ridedistance.app.data.DetectDiagnostics
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
-import com.ridedistance.app.utils.FormatUtils
 import com.ridedistance.app.utils.PermissionHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(navController: NavController, actions: AppActions) {
+fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
     val viewModel: HomeViewModel = viewModel()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
-    val gpsMessage by viewModel.gpsMessage.collectAsStateWithLifecycle()
     val overlayRunning by OverlayStatusRepository.isRunning.collectAsStateWithLifecycle()
-    val captureAuthorized by OverlayStatusRepository.isCaptureAuthorized.collectAsStateWithLifecycle()
     val overlayMessage by OverlayStatusRepository.lastMessage.collectAsStateWithLifecycle()
     val session by RideSessionRepository.session.collectAsStateWithLifecycle()
-    val distanceFormat by androidx.compose.runtime.remember {
-        com.ridedistance.app.data.SettingsRepository.distanceFormat()
-    }.collectAsStateWithLifecycle(initialValue = com.ridedistance.app.data.model.DistanceFormat.KM)
 
     var showMiuiTips by remember { mutableStateOf(false) }
+    var autoDetectEnabled by remember {
+        mutableStateOf(RideAutoDetectService.isEnabled(context))
+    }
+    var screenshotCapable by remember {
+        mutableStateOf(RideAutoDetectService.hasScreenshotCapability(context))
+    }
+    val diag by DetectDiagnostics.diag.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { viewModel.refreshPermissions(context) }
+    val updateState by UpdateManager.state.collectAsStateWithLifecycle()
+    val remoteConfig by UpdateManager.config.collectAsStateWithLifecycle()
+    val dismissedAnnouncement by androidx.compose.runtime.remember {
+        com.ridedistance.app.data.SettingsRepository.dismissedAnnouncement()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshPermissions(context)
+        // Silent, throttled (6h) update + remote-config check.
+        UpdateManager.checkIfDue(context)
+    }
+
+    // The rider enables auto-detect in Android Settings and comes back;
+    // refresh the card state on every resume so it never lies.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                autoDetectEnabled = RideAutoDetectService.isEnabled(context)
+                screenshotCapable =
+                    RideAutoDetectService.hasScreenshotCapability(context)
+                viewModel.refreshPermissions(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("RideDistance", fontWeight = FontWeight.Bold)
-                        Text("  •  bike riders", color = MutedText, style = MaterialTheme.typography.bodyMedium)
+                        Text("RideDistance", fontWeight = FontWeight.Bold, color = RankHiveYellow)
+                        Text("  •  free by RankHive", color = MutedText, style = MaterialTheme.typography.bodyMedium)
                     }
                 },
                 actions = {
-                    IconButton(onClick = { navController.navigate("settings") }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
+                    TextButton(onClick = onOpenSettings) { Text("Settings") }
                 }
             )
         }
@@ -95,6 +124,162 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // ---- Remote config: announcement (dismissible) ----
+            val announcement = remoteConfig.announcement
+            if (announcement.isNotEmpty() && announcement != dismissedAnnouncement) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = RankHiveYellow, contentColor = AppBackground
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            announcement,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            scope.launch {
+                                com.ridedistance.app.data.SettingsRepository
+                                    .setDismissedAnnouncement(announcement)
+                            }
+                        }) { Text("✕", color = AppBackground) }
+                    }
+                }
+            }
+
+            // ---- Remote config: banner ----
+            if (remoteConfig.bannerText.isNotEmpty()) {
+                val bannerUrl = remoteConfig.safeBannerUrl
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        if (bannerUrl != null) {
+                            try {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(bannerUrl))
+                                )
+                            } catch (_: Exception) {
+                                actions.toast(bannerUrl)
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        remoteConfig.bannerText,
+                        color = RankHiveYellow,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+
+            // ---- In-app update / forced-upgrade card ----
+            val updateInfo = updateState.update
+            val belowMin = VersionCompare.isNewer(
+                remoteConfig.minSupportedVersion, UpdateManager.currentVersion
+            )
+            if (updateInfo != null || belowMin) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            if (updateInfo != null) {
+                                "Update available: v${updateInfo.version}"
+                            } else {
+                                "Please update RideDistance"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = RankHiveYellow
+                        )
+                        Text(
+                            when {
+                                updateInfo != null && updateInfo.notes.isNotEmpty() ->
+                                    updateInfo.notes
+                                belowMin ->
+                                    "This version is no longer supported. " +
+                                        "Update to keep using RideDistance."
+                                else -> "A newer version is ready to install."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedText,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (updateState.downloading) {
+                            Text(
+                                "Downloading update… " +
+                                    "${updateState.downloadPercent ?: 0}%",
+                                color = RankHiveYellow,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                if (updateInfo != null) {
+                                    UpdateManager.downloadAndInstall(context)
+                                } else {
+                                    UpdateManager.checkIfDue(context, force = true)
+                                }
+                            },
+                            enabled = !updateState.downloading,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RankHiveYellow, contentColor = AppBackground
+                            ),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                if (updateState.downloading) "Downloading…"
+                                else if (updateInfo != null) "Update now"
+                                else "Check for update"
+                            )
+                        }
+                        if (updateInfo != null) {
+                            TextButton(onClick = { UpdateManager.openReleasePage(context) }) {
+                                Text("Open release page instead")
+                            }
+                        }
+                    }
+                }
+            }
+            updateState.message?.let { message ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            message,
+                            color = WarningAmber,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(vertical = 12.dp)
+                        )
+                        TextButton(onClick = { UpdateManager.dismissMessage() }) {
+                            Text("✕")
+                        }
+                    }
+                }
+            }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = CardBackground),
                 shape = RoundedCornerShape(20.dp),
@@ -102,37 +287,20 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Status", style = MaterialTheme.typography.titleLarge)
-                    StatusRow("GPS permission", permissions.location)
                     StatusRow("Overlay permission", permissions.overlay)
-                    StatusRow(
-                        label = "Auto-show over inDrive",
-                        granted = permissions.usageAccess,
-                        readyText = "Enabled",
-                        neededText = "Usage access"
-                    )
                     StatusRow("Notifications", permissions.notifications)
                     StatusRow(
-                        label = "Screen capture consent",
-                        granted = captureAuthorized,
-                        readyText = "Authorized",
-                        neededText = "On demand",
-                        neededColor = MutedText
+                        label = "Auto-detect",
+                        granted = autoDetectEnabled,
+                        readyText = "Enabled",
+                        neededText = "Not enabled"
                     )
                     overlayMessage?.let {
                         Text(it, color = WarningAmber, style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text(
-                        gpsMessage ?: "GPS is requested only when you calculate or tap Refresh.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedText
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { viewModel.refreshGps(context) }) { Text("Refresh GPS") }
-                        if (!permissions.location) {
-                            TextButton(onClick = actions.requestLocationPermission) { Text("Grant location") }
-                        }
-                        if (!permissions.notifications) {
-                            TextButton(onClick = actions.requestNotificationPermission) { Text("Grant notifications") }
+                    if (!permissions.notifications) {
+                        TextButton(onClick = actions.requestNotificationPermission) {
+                            Text("Grant notifications")
                         }
                     }
                 }
@@ -146,34 +314,27 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Floating overlay", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        if (overlayRunning) {
-                            "Overlay is active. The bubble appears automatically when inDrive opens. " +
-                                "Tap it to read the ride; hold it to open the panel."
-                        } else {
-                            "Start once. After that the bubble appears only when inDrive is open."
-                        },
+                        if (overlayRunning) "Overlay is active. Ride aaye to bubble par Rs/km dikhega — tap = panel, Minimize = bubble, \u2715 = bubble ghaib."
+                        else "Start Overlay dabayein, phir inDrive kholein. Ride aaye to bubble par Rs/km dikhega; tap karne se panel khulega.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText
                     )
-                    if (!permissions.usageAccess) {
-                        Text(
-                            "Grant Usage access so RideDistance can show the bubble over inDrive and hide it elsewhere.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WarningAmber
-                        )
-                    }
                     Button(
                         onClick = actions.startOverlay,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
-                        shape = RoundedCornerShape(16.dp),
-                        enabled = !overlayRunning
+                        colors = ButtonDefaults.buttonColors(containerColor = RankHiveYellow, contentColor = AppBackground),
+                        shape = RoundedCornerShape(16.dp)
+                        // Always enabled: if the service is running but the
+                        // bubble failed to show (seen on MIUI), tapping Start
+                        // again must retry instead of being greyed out.
                     ) { Text("Start Overlay", style = MaterialTheme.typography.titleMedium) }
 
                     OutlinedButton(
                         onClick = actions.stopOverlay,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                        enabled = overlayRunning,
+                        // Always enabled for the same reason: the rider must
+                        // always be able to kill a stuck overlay service,
+                        // even when our running flag is out of sync.
                         shape = RoundedCornerShape(16.dp)
                     ) { Text("Stop Overlay") }
 
@@ -182,13 +343,9 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                             Text("Grant display-over-other-apps permission")
                         }
                     }
-                    if (!permissions.usageAccess) {
-                        TextButton(onClick = actions.requestUsageAccess) {
-                            Text("Grant usage access for auto-show")
-                        }
-                    }
                 }
             }
+
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = CardBackground),
@@ -196,22 +353,96 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Manual distance calculator", style = MaterialTheme.typography.titleLarge)
+                    Text("Auto-detect rides", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Search or tap the map to pick locations. Works without OCR.",
+                        "When a ride offer opens in inDrive, RideDistance reads the " +
+                            "pickup and drop-off in the background and the bubble " +
+                            "shows Rs/km. The panel never opens by itself — tap " +
+                            "the bubble when you want pickup distance, ride " +
+                            "distance and total. The ride distance " +
+                            "is drawn on inDrive's map, so when it is missing " +
+                            "from the screen text, one screenshot of the offer " +
+                            "is read on this phone only — never stored or sent. " +
+                            "Works only while the overlay is running.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText
                     )
+                    StatusRow(
+                        label = "Auto-detect",
+                        granted = autoDetectEnabled,
+                        readyText = "Enabled",
+                        neededText = "Not enabled"
+                    )
                     Button(
-                        onClick = { navController.navigate("map") },
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                )
+                            } catch (_: Exception) {
+                                actions.toast("Open Settings > Accessibility > Installed apps > RideDistance auto-detect")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = RankHiveYellow, contentColor = AppBackground),
                         shape = RoundedCornerShape(16.dp)
-                    ) { Text("Open map & calculator") }
+                    ) {
+                        Text(
+                            if (autoDetectEnabled) "Open accessibility settings"
+                            else "Enable auto-detect"
+                        )
+                    }
+                    Text(
+                        "In Settings: Accessibility > Installed apps > " +
+                            "RideDistance auto-detect > turn ON. Then start the " +
+                            "overlay and open inDrive.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedText
+                    )
+                }
+            }
 
-                    if (session.pickup != null || session.dropoff != null) {
-                        Text("Pickup: ${session.pickup?.displayName ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text("Drop-off: ${session.dropoff?.displayName ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text("Total: ${FormatUtils.formatDistance(session.totalDistanceMeters, distanceFormat)}", fontWeight = FontWeight.Bold)
+            if (autoDetectEnabled && screenshotCapable == false) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "⚠ Ride distance ke liye aik step baqi hai",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = RankHiveYellow
+                        )
+                        Text(
+                            "Auto-detect ON hai lekin screenshot permission " +
+                                "purani hai, is liye Ride wala number nahi " +
+                                "parha ja raha. Settings > Accessibility > " +
+                                "Installed apps > RideDistance auto-detect " +
+                                "ko OFF kar ke dobara ON karein.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedText
+                        )
+                        Button(
+                            onClick = {
+                                try {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    )
+                                } catch (_: Exception) {
+                                    actions.toast("Settings > Accessibility > Installed apps")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RankHiveYellow,
+                                contentColor = AppBackground
+                            ),
+                            shape = RoundedCornerShape(16.dp)
+                        ) { Text("Accessibility settings kholein") }
                     }
                 }
             }
@@ -221,16 +452,39 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Demo mode", style = MaterialTheme.typography.titleMedium)
+                Column(
+                    Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
-                        "Loads clearly labelled sample locations in Lahore. Distances are still calculated from OSRM, never invented.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedText
+                        "Debug — last detect (${diag.updatedAt})",
+                        style = MaterialTheme.typography.titleMedium
                     )
-                    OutlinedButton(onClick = { viewModel.loadDemo(); actions.toast("Demo locations loaded — labelled as DEMO") }) {
-                        Text("Load demo locations")
-                    }
+                    Text("Stage: ${diag.stage}", color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Fare: ${diag.farePkr ?: "—"}  Pickup: " +
+                            "${diag.pickupMeters?.let { (it / 1000).toString() + " km" } ?: "—"}  " +
+                            "Ride: ${diag.rideMeters?.let { (it / 1000).toString() + " km" } ?: "—"} " +
+                            "(${diag.rideSource})",
+                        color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text("Screenshot: ${diag.screenshot}  Attempts: ${diag.attempts}",
+                        color = MutedText, style = MaterialTheme.typography.bodyMedium)
+                    Text("OCR model: ${diag.ocrModel}", color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text("OCR tokens: ${diag.ocrTokens}", color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Screenshot permission: " + when (screenshotCapable) {
+                            true -> "OK"
+                            false -> "MISSING — accessibility OFF/ON karein"
+                            null -> "unknown (service off?)"
+                        },
+                        color = MutedText,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                 }
             }
 
@@ -250,6 +504,53 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
             }
 
             session.error?.let { ErrorBanner(it) }
+
+            // Branding: RideDistance is a free RankHive project.
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    "A free project by RankHive",
+                    color = RankHiveYellow,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://rankhive.website/"))
+                            )
+                        } catch (_: Exception) {
+                            actions.toast("rankhive.website")
+                        }
+                    }
+                ) { Text("rankhive.website") }
+                Text(
+                    "RideDistance is a free project by RankHive. Not affiliated with inDrive.",
+                    color = MutedText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "Version ${UpdateManager.currentVersion}",
+                    color = MutedText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(
+                    onClick = { UpdateManager.checkIfDue(context, force = true) },
+                    enabled = !updateState.checking
+                ) {
+                    Text(
+                        when {
+                            updateState.checking -> "Checking for updates…"
+                            updateState.upToDate -> "You are on the latest version ✓"
+                            else -> "Check for updates"
+                        }
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -264,16 +565,16 @@ private fun StatusRow(
     neededColor: Color = WarningAmber
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(
-            imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-            contentDescription = null,
-            tint = if (granted) AccentGreen else MutedText,
-            modifier = Modifier.size(20.dp)
+        Text(
+            if (granted) "✓" else "○",
+            color = if (granted) RankHiveYellow else MutedText,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Bold
         )
         Text(label, style = MaterialTheme.typography.bodyLarge)
         Text(
             if (granted) readyText else neededText,
-            color = if (granted) AccentGreen else neededColor,
+            color = if (granted) RankHiveYellow else neededColor,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(start = 4.dp)
         )

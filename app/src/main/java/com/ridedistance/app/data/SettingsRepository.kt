@@ -4,34 +4,42 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ridedistance.app.data.model.DistanceFormat
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val Context.rideDataStore: DataStore<Preferences> by preferencesDataStore(name = "ride_distance_prefs")
 
 object SettingsRepository {
-    const val DEFAULT_ROUTING_URL = "https://router.project-osrm.org/"
-    const val DEFAULT_GEOCODING_URL = "https://nominatim.openstreetmap.org/"
+    // Ranges match the SettingsScreen sliders; values are clamped to these
+    // on both read and write so a corrupt/out-of-range stored value can
+    // never reach the UI (e.g. a Slider value outside its range crashes).
+    const val MIN_ALPHA = 0.5f
+    const val MAX_ALPHA = 1f
+    const val DEFAULT_ALPHA = 0.94f
+    const val MIN_BUBBLE_SIZE_DP = 48f
+    const val MAX_BUBBLE_SIZE_DP = 80f
+    const val DEFAULT_BUBBLE_SIZE_DP = 56f
 
     private val KEY_DISTANCE_FORMAT = stringPreferencesKey("distance_format")
-    private val KEY_DEFAULT_ZOOM = floatPreferencesKey("default_map_zoom")
     private val KEY_OVERLAY_ALPHA = floatPreferencesKey("overlay_alpha")
     private val KEY_BUBBLE_SIZE = floatPreferencesKey("bubble_size_dp")
-    private val KEY_OCR_ENABLED = booleanPreferencesKey("ocr_enabled")
-    private val KEY_GPS_ENABLED = booleanPreferencesKey("gps_enabled")
-    private val KEY_AUTO_CALCULATE = booleanPreferencesKey("auto_calculate")
-    private val KEY_ROUTING_URL = stringPreferencesKey("routing_base_url")
-    private val KEY_GEOCODING_URL = stringPreferencesKey("geocoding_base_url")
+    private val KEY_PANEL_AUTO_OPEN = booleanPreferencesKey("panel_auto_open")
+    private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+    private val KEY_CACHED_REMOTE_CONFIG = stringPreferencesKey("cached_remote_config")
+    private val KEY_DISMISSED_ANNOUNCEMENT = stringPreferencesKey("dismissed_announcement")
 
     @Volatile
     private var store: DataStore<Preferences>? = null
@@ -43,89 +51,81 @@ object SettingsRepository {
     private fun requireStore(): DataStore<Preferences> =
         store ?: error("SettingsRepository is not initialized")
 
-    fun distanceFormat(): Flow<DistanceFormat> = requireStore().data.map { prefs ->
+    /**
+     * A corrupt/unreadable DataStore file surfaces as IOException (including
+     * CorruptionException) on the data flow. Fall back to defaults instead
+     * of crashing every collector; other errors still propagate.
+     */
+    private fun preferences(): Flow<Preferences> = requireStore().data.catch { e ->
+        if (e is IOException) emit(emptyPreferences()) else throw e
+    }
+
+    private fun sanitize(value: Float, fallback: Float, min: Float, max: Float): Float =
+        if (value.isNaN() || value.isInfinite()) fallback else value.coerceIn(min, max)
+
+    fun distanceFormat(): Flow<DistanceFormat> = preferences().map { prefs ->
         if (prefs[KEY_DISTANCE_FORMAT] == "meters") DistanceFormat.METERS else DistanceFormat.KM
     }.flowOn(Dispatchers.IO)
 
-    fun defaultZoom(): Flow<Float> = requireStore().data.map { prefs ->
-        prefs[KEY_DEFAULT_ZOOM] ?: 15f
+    fun overlayAlpha(): Flow<Float> = preferences().map { prefs ->
+        sanitize(prefs[KEY_OVERLAY_ALPHA] ?: DEFAULT_ALPHA, DEFAULT_ALPHA, MIN_ALPHA, MAX_ALPHA)
     }.flowOn(Dispatchers.IO)
 
-    fun overlayAlpha(): Flow<Float> = requireStore().data.map { prefs ->
-        prefs[KEY_OVERLAY_ALPHA] ?: 0.94f
+    fun bubbleSizeDp(): Flow<Float> = preferences().map { prefs ->
+        sanitize(
+            prefs[KEY_BUBBLE_SIZE] ?: DEFAULT_BUBBLE_SIZE_DP,
+            DEFAULT_BUBBLE_SIZE_DP, MIN_BUBBLE_SIZE_DP, MAX_BUBBLE_SIZE_DP
+        )
     }.flowOn(Dispatchers.IO)
-
-    fun bubbleSizeDp(): Flow<Float> = requireStore().data.map { prefs ->
-        prefs[KEY_BUBBLE_SIZE] ?: 56f
-    }.flowOn(Dispatchers.IO)
-
-    fun ocrEnabled(): Flow<Boolean> = requireStore().data.map { prefs ->
-        prefs[KEY_OCR_ENABLED] ?: true
-    }.flowOn(Dispatchers.IO)
-
-    fun gpsEnabled(): Flow<Boolean> = requireStore().data.map { prefs ->
-        prefs[KEY_GPS_ENABLED] ?: true
-    }.flowOn(Dispatchers.IO)
-
-    fun autoCalculate(): Flow<Boolean> = requireStore().data.map { prefs ->
-        prefs[KEY_AUTO_CALCULATE] ?: true
-    }.flowOn(Dispatchers.IO)
-
-    fun routingBaseUrl(): Flow<String> = requireStore().data.map { prefs ->
-        prefs[KEY_ROUTING_URL] ?: DEFAULT_ROUTING_URL
-    }.flowOn(Dispatchers.IO)
-
-    fun geocodingBaseUrl(): Flow<String> = requireStore().data.map { prefs ->
-        prefs[KEY_GEOCODING_URL] ?: DEFAULT_GEOCODING_URL
-    }.flowOn(Dispatchers.IO)
-
-    suspend fun getDistanceFormat(): DistanceFormat = distanceFormat().first()
-    suspend fun getDefaultZoom(): Float = defaultZoom().first()
-    suspend fun getOverlayAlpha(): Float = overlayAlpha().first()
-    suspend fun getBubbleSizeDp(): Float = bubbleSizeDp().first()
-    suspend fun isOcrEnabled(): Boolean = ocrEnabled().first()
-    suspend fun isGpsEnabled(): Boolean = gpsEnabled().first()
-    suspend fun isAutoCalculateEnabled(): Boolean = autoCalculate().first()
-    suspend fun getRoutingBaseUrl(): String = routingBaseUrl().first()
-    suspend fun getGeocodingBaseUrl(): String = geocodingBaseUrl().first()
 
     suspend fun setDistanceFormat(format: DistanceFormat) = edit { prefs ->
         prefs[KEY_DISTANCE_FORMAT] = if (format == DistanceFormat.KM) "km" else "meters"
     }
 
-    suspend fun setDefaultZoom(value: Float) = edit { prefs -> prefs[KEY_DEFAULT_ZOOM] = value }
-    suspend fun setOverlayAlpha(value: Float) = edit { prefs -> prefs[KEY_OVERLAY_ALPHA] = value }
-    suspend fun setBubbleSizeDp(value: Float) = edit { prefs -> prefs[KEY_BUBBLE_SIZE] = value }
-    suspend fun setOcrEnabled(value: Boolean) = edit { prefs -> prefs[KEY_OCR_ENABLED] = value }
-    suspend fun setGpsEnabled(value: Boolean) = edit { prefs -> prefs[KEY_GPS_ENABLED] = value }
-    suspend fun setAutoCalculate(value: Boolean) = edit { prefs -> prefs[KEY_AUTO_CALCULATE] = value }
-    suspend fun setRoutingBaseUrl(value: String) = edit { prefs ->
-        prefs[KEY_ROUTING_URL] = normalizeUrl(value, DEFAULT_ROUTING_URL)
+    suspend fun setOverlayAlpha(value: Float) = edit { prefs ->
+        prefs[KEY_OVERLAY_ALPHA] = sanitize(value, DEFAULT_ALPHA, MIN_ALPHA, MAX_ALPHA)
     }
-    suspend fun setGeocodingBaseUrl(value: String) = edit { prefs ->
-        prefs[KEY_GEOCODING_URL] = normalizeUrl(value, DEFAULT_GEOCODING_URL)
+
+    /** Panel auto-open on ride detection. Default OFF: the rider
+     * taps the bubble when he wants the panel. */
+    fun panelAutoOpen(): Flow<Boolean> = preferences().map { prefs ->
+        prefs[KEY_PANEL_AUTO_OPEN] ?: false
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun setPanelAutoOpen(value: Boolean) = edit { prefs ->
+        prefs[KEY_PANEL_AUTO_OPEN] = value
+    }
+
+    suspend fun setBubbleSizeDp(value: Float) = edit { prefs ->
+        prefs[KEY_BUBBLE_SIZE] =
+            sanitize(value, DEFAULT_BUBBLE_SIZE_DP, MIN_BUBBLE_SIZE_DP, MAX_BUBBLE_SIZE_DP)
+    }
+
+    // ---- In-app update / remote config bookkeeping ----
+
+    suspend fun getLastUpdateCheckMs(): Long =
+        preferences().map { it[KEY_LAST_UPDATE_CHECK_MS] ?: 0L }.first()
+
+    suspend fun setLastUpdateCheckMs(value: Long) = edit { prefs ->
+        prefs[KEY_LAST_UPDATE_CHECK_MS] = value
+    }
+
+    /** Last successfully fetched remote-config JSON, for offline display. */
+    suspend fun getCachedRemoteConfig(): String? =
+        preferences().map { it[KEY_CACHED_REMOTE_CONFIG] }.first()
+
+    suspend fun setCachedRemoteConfig(json: String) = edit { prefs ->
+        prefs[KEY_CACHED_REMOTE_CONFIG] = json
+    }
+
+    fun dismissedAnnouncement(): Flow<String?> =
+        preferences().map { it[KEY_DISMISSED_ANNOUNCEMENT] }.flowOn(Dispatchers.IO)
+
+    suspend fun setDismissedAnnouncement(text: String) = edit { prefs ->
+        prefs[KEY_DISMISSED_ANNOUNCEMENT] = text
     }
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {
         requireStore().edit { prefs -> block(prefs) }
-    }
-
-    private fun normalizeUrl(raw: String, fallback: String): String =
-        validateAndNormalizeHttpsUrl(raw) ?: fallback
-
-    /**
-     * Validates and normalizes a user-supplied base URL. Plain `http://` is
-     * rejected because `usesCleartextTraffic="false"` in the manifest blocks
-     * cleartext requests at runtime.
-     */
-    fun validateAndNormalizeHttpsUrl(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
-        if (trimmed.startsWith("http://", ignoreCase = true)) return null
-        val withScheme = if (trimmed.startsWith("https://", ignoreCase = true)) trimmed else "https://$trimmed"
-        val parsed = withScheme.toHttpUrlOrNull() ?: return null
-        if (!parsed.isHttps || parsed.host.isBlank()) return null
-        val normalized = parsed.toString()
-        return if (normalized.endsWith("/")) normalized else "$normalized/"
     }
 }

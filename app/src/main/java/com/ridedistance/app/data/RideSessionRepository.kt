@@ -1,130 +1,75 @@
 package com.ridedistance.app.data
 
-import android.content.Context
-import com.ridedistance.app.data.model.Coordinate
-import com.ridedistance.app.data.model.LocationFix
-import com.ridedistance.app.data.model.OcrResult
-import com.ridedistance.app.data.model.Place
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+/**
+ * The last ride read from the inDrive offer screen by auto-detect.
+ * In-memory only: addresses are never stored or sent anywhere.
+ */
 data class RideSession(
-    val pickup: Place? = null,
-    val dropoff: Place? = null,
-    val rider: LocationFix? = null,
+    val pickupLabel: String? = null,
+    val dropoffLabel: String? = null,
     val pickupDistanceMeters: Double? = null,
     val dropoffDistanceMeters: Double? = null,
     val totalDistanceMeters: Double? = null,
-    val routePoints: List<Coordinate> = emptyList(),
-    val isCalculating: Boolean = false,
+    /** Fare in whole rupees as read from the inDrive offer screen. */
+    val farePkr: Int? = null,
     val message: String? = null,
-    val error: String? = null,
-    val demoMode: Boolean = false
+    val error: String? = null
 )
 
 object RideSessionRepository {
     private val _session = MutableStateFlow(RideSession())
     val session: StateFlow<RideSession> = _session.asStateFlow()
 
-    private val _pendingOcr = MutableStateFlow<OcrResult?>(null)
-    val pendingOcr: StateFlow<OcrResult?> = _pendingOcr.asStateFlow()
-
-    fun init(context: Context) {
-        // Kept for symmetry with SettingsRepository; session state is in memory only
-        // so no ride details are persisted.
-        @Suppress("UNUSED_VARIABLE") val appContext = context.applicationContext
-    }
-
-    fun update(block: RideSession.() -> RideSession) = _session.update(block)
-
-    fun setPickup(place: Place?) = update {
-        copy(
-            pickup = place,
-            pickupDistanceMeters = null,
-            dropoffDistanceMeters = null,
-            totalDistanceMeters = null,
-            routePoints = emptyList(),
-            demoMode = place.isDemo && dropoff.isDemo,
-            error = null,
-            message = null
-        )
-    }
-
-    fun setDropoff(place: Place?) = update {
-        copy(
-            dropoff = place,
-            pickupDistanceMeters = null,
-            dropoffDistanceMeters = null,
-            totalDistanceMeters = null,
-            routePoints = emptyList(),
-            demoMode = place.isDemo && pickup.isDemo,
-            error = null,
-            message = null
-        )
-    }
-
-    fun setRider(fix: LocationFix?) = update {
-        copy(
-            rider = fix,
-            pickupDistanceMeters = null,
-            totalDistanceMeters = null,
-            routePoints = emptyList()
-        )
-    }
-
-    fun setOcr(result: OcrResult?) {
-        _pendingOcr.value = result
-    }
-
-    fun setCalculating(active: Boolean) = update { copy(isCalculating = active) }
-
-    fun setDistances(pickupMeters: Double?, dropoffMeters: Double?, points: List<Coordinate>) = update {
-        copy(
+    /**
+     * Applies an auto-detected ride. Distances are inDrive's own
+     * on-screen numbers; a missing leg stays null rather than being
+     * guessed. Total is pickup + ride whenever both legs are known.
+     */
+    fun setAutoDetected(
+        pickupLabel: String?,
+        dropoffLabel: String?,
+        pickupMeters: Double?,
+        dropoffMeters: Double?,
+        farePkr: Int? = null,
+        message: String
+    ) {
+        _session.value = RideSession(
+            pickupLabel = pickupLabel,
+            dropoffLabel = dropoffLabel,
             pickupDistanceMeters = pickupMeters,
             dropoffDistanceMeters = dropoffMeters,
-            totalDistanceMeters = listOfNotNull(pickupMeters, dropoffMeters).sum().takeIf {
-                pickupMeters != null && dropoffMeters != null
+            totalDistanceMeters = if (pickupMeters != null && dropoffMeters != null) {
+                pickupMeters + dropoffMeters
+            } else {
+                null
             },
-            routePoints = points,
-            isCalculating = false,
-            error = null,
-            message = "Calculated road distance. Confirm with the rider before quoting a fare."
+            farePkr = farePkr,
+            message = message
         )
     }
 
-    fun setError(message: String?) = update { copy(error = message, isCalculating = false) }
-    fun setMessage(message: String?) = update { copy(message = message) }
-
-    fun setDemoMode(enabled: Boolean) = update {
-        copy(
-            demoMode = enabled,
-            pickupDistanceMeters = null,
-            dropoffDistanceMeters = null,
-            totalDistanceMeters = null,
-            routePoints = emptyList(),
-            error = null,
-            message = if (enabled) "DEMO MODE — sample locations only. Not a real ride." else null
-        )
+    fun setError(message: String?) {
+        _session.update { current ->
+            if (message == null) {
+                current.copy(error = null)
+            } else {
+                // Clear stale numbers so an old result is never shown
+                // next to an error.
+                RideSession(error = message)
+            }
+        }
     }
 
-    fun clearRide() = update {
-        copy(
-            pickup = null,
-            dropoff = null,
-            rider = null,
-            pickupDistanceMeters = null,
-            dropoffDistanceMeters = null,
-            totalDistanceMeters = null,
-            routePoints = emptyList(),
-            demoMode = false,
-            error = null,
-            message = null,
-            isCalculating = false
-        )
+    fun setMessage(message: String?) {
+        _session.update { it.copy(message = message, error = null) }
+    }
+
+    fun clearRide() {
+        _session.value = RideSession()
     }
 }
-
-private val Place?.isDemo: Boolean
-    get() = this?.id?.startsWith("demo-") == true

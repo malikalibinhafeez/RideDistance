@@ -1,28 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Update check / remote config (GitHub) only. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Used only to notice when inDrive is foreground, so the bubble can show/hide. -->
-    <uses-permission
-        android:name="android.permission.PACKAGE_USAGE_STATS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <!-- In-app update: install the APK downloaded from GitHub Releases.
+         The rider still confirms every install in the system installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".RideDistanceApp"
         android:allowBackup="false"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@drawable/ic_launcher_logo"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher_logo"
         android:supportsRtl="true"
         android:theme="@style/Theme.RideDistance"
         android:usesCleartextTraffic="false">
@@ -39,29 +33,49 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".capture.CaptureReviewActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
-            android:excludeFromRecents="true"
-            android:label="Confirm locations"
-            android:launchMode="singleTop"
-            android:taskAffinity=""
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".capture.CaptureConsentActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:launchMode="singleTop"
-            android:taskAffinity=""
-            android:theme="@style/Theme.RideDistance.Transparent" />
-
         <service
             android:name=".overlay.OverlayService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection|location"
+            android:foregroundServiceType="specialUse"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
-            android:stopWithTask="false" />
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-visible floating overlay button shown over other apps so the rider can see the pickup distance, ride distance, total and fare read from the inDrive offer screen. No other foreground service type covers an idle overlay." />
+        </service>
+
+        <!-- Serves the downloaded update APK to the system installer. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- ML Kit OCR model is delivered by Google Play (unbundled),
+             keeping the APK small. Used only to read the ride-distance
+             bubble inDrive draws on its map; see RideAutoDetectService. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr" />
+
+        <!-- Auto-detect: reads the inDrive offer screen only (see
+             res/xml/accessibility_service_config.xml), only while the
+             overlay is running. -->
+        <service
+            android:name=".autodetect.RideAutoDetectService"
+            android:exported="true"
+            android:label="@string/autodetect_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
     </application>
 </manifest>

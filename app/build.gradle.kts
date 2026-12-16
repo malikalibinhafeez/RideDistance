@@ -1,8 +1,19 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+// Launcher logo is stored base64-encoded in the repo (ci/ic_launcher_logo.png.b64)
+// and materialized into res/drawable-nodpi at configuration time, same trick
+// as the debug keystore, so the binary never needs a separate upload path.
+val launcherLogo = file("src/main/res/drawable-nodpi/ic_launcher_logo.png")
+if (!launcherLogo.exists()) {
+    launcherLogo.parentFile.mkdirs()
+    val encodedLogo = rootProject.file("ci/ic_launcher_logo.png.b64").readText()
+    launcherLogo.writeBytes(Base64.getMimeDecoder().decode(encodedLogo))
 }
 
 val keystorePropertiesFile = rootProject.file("signing/keystore.properties")
@@ -18,18 +29,36 @@ android {
 
     defaultConfig {
         applicationId = "com.ridedistance.app"
-        minSdk = 21
+        minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         vectorDrawables.useSupportLibrary = true
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Real riders use ARM phones. Dropping x86 keeps one APK under 15 MB.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
+        // Fixed, public debug keystore (password "android", like every Android
+        // debug key) so CI-built debug APKs always share one signature and
+        // install over each other. Without this, each CI runner generates a
+        // fresh debug key and every update fails with a signature conflict.
+        // NEVER use this for release builds.
+        getByName("debug") {
+            // Keystore is stored base64-encoded in the repo (ci/debug.p12.b64)
+            // and materialized here so every machine/CI runner signs debug
+            // builds with the exact same key.
+            val debugKeystore = rootProject.file("ci/debug.p12")
+            if (!debugKeystore.exists()) {
+                val encoded = rootProject.file("ci/debug.p12.b64").readText()
+                debugKeystore.writeBytes(Base64.getMimeDecoder().decode(encoded))
+            }
+            storeFile = debugKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            storeType = "PKCS12"
+        }
         if (keystorePropertiesFile.exists()) {
             create("release") {
                 storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
@@ -42,7 +71,15 @@ android {
 
     buildTypes {
         debug {
-            isMinifyEnabled = false
+            // Minify/shrink like release and ship only arm64 native libs so the
+            // CI debug APK stays small (~15 MB instead of ~60 MB universal).
+            // Same ProGuard rules as release, which already builds this way.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             applicationIdSuffix = ""
             versionNameSuffix = "-debug"
         }
@@ -67,6 +104,7 @@ android {
 
     buildFeatures {
         compose = true
+        // BuildConfig.VERSION_NAME drives the in-app update check.
         buildConfig = true
     }
 
@@ -75,11 +113,6 @@ android {
     }
 
     packaging {
-        // Compress native libraries so the downloadable APK stays small.
-        // Android extracts them on install; the download is what riders pay for.
-        jniLibs {
-            useLegacyPackaging = true
-        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "META-INF/*.kotlin_module"
@@ -103,24 +136,26 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.savedstate:savedstate-ktx:1.2.1")
-    implementation("androidx.navigation:navigation-compose:2.8.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    implementation("com.squareup.retrofit2:retrofit:2.11.0")
-    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Unbundled ML Kit text recognition: the OCR model is downloaded
+    // by Google Play, so the APK stays small. Used on-device only, to
+    // read the ride-distance bubble inDrive draws on its map canvas
+    // (it is not present in the accessibility text tree).
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    // ModuleInstall API (proactive OCR model download); already a
+    // transitive dependency of ML Kit, declared for the direct use.
+    implementation("com.google.android.gms:play-services-base:18.5.0")
 
-    implementation("com.google.android.gms:play-services-location:21.3.0")
-    implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("org.osmdroid:osmdroid-android:6.1.20")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.code.gson:gson:2.11.0")
+
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

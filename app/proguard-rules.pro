@@ -1,14 +1,10 @@
-# Retrofit / Gson models are accessed reflectively.
+# Gson is used to parse GitHub release / remote-config JSON.
 -keepattributes Signature
 -keepattributes *Annotation*
--keep class com.ridedistance.app.data.model.** { *; }
--keep class com.ridedistance.app.maps.** { *; }
--keep class com.ridedistance.app.routing.** { *; }
 
-# OkHttp / Retrofit platform rules
+# OkHttp platform rules
 -dontwarn okhttp3.**
 -dontwarn okio.**
--dontwarn retrofit2.**
 -dontwarn org.codehaus.mojo.animal_sniffer.*
 
 # Kotlin coroutines

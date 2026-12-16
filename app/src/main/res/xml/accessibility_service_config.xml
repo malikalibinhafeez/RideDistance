@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-detect reads ONLY the inDrive window (packageNames below),
+     only while the floating overlay is running. It reads the offer
+     screen text, and — only when the ride distance is missing from
+     that text because inDrive draws it in the map bubble — takes one
+     screenshot of the offer screen for on-device OCR of that bubble.
+     The image is never stored or uploaded. It never taps or
+     interacts with inDrive. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:description="@string/autodetect_service_description"
+    android:notificationTimeout="300"
+    android:packageNames="sinet.startup.inDriver"
+    android:settingsActivity="com.ridedistance.app.MainActivity" />

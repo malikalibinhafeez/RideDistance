@@ -4,6 +4,25 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+ALLOW_DEBUG_KEY=0
+for arg in "$@"; do
+  case "$arg" in
+    --allow-debug-key) ALLOW_DEBUG_KEY=1 ;;
+    *) echo "Unknown argument: $arg (only --allow-debug-key is supported)"; exit 2 ;;
+  esac
+done
+
+PROPS="signing/keystore.properties"
+# Fail fast: silently signing a "release" APK with the public debug key
+# breaks in-place updates for every rider. Debug signing must be explicit.
+if [ ! -f "$PROPS" ] && [ "$ALLOW_DEBUG_KEY" -ne 1 ]; then
+  echo "ERROR: $PROPS not found." >&2
+  echo "Refusing to sign release APKs with the debug keystore." >&2
+  echo "Restore signing/keystore.properties (and its keystore), or pass" >&2
+  echo "--allow-debug-key if you really want a debug-signed build." >&2
+  exit 1
+fi
+
 if ! command -v java >/dev/null 2>&1; then
   if [ -n "${JAVA_HOME:-}" ]; then
     export PATH="$JAVA_HOME/bin:$PATH"
@@ -15,7 +34,6 @@ fi
 
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 BT="${BUILD_TOOLS:-$SDK/build-tools/35.0.0}"
-PROPS="signing/keystore.properties"
 SIGNED="app/build/outputs/apk/release/app-release.apk"
 UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
 
@@ -33,6 +51,8 @@ if [ -f "$PROPS" ]; then
   ALIAS="${RIDEDISTANCE_KEY_ALIAS:-$(sed -n 's/^keyAlias=//p' "$PROPS")}"
   KEY_PASS="${RIDEDISTANCE_KEY_PASS:-$(sed -n 's/^keyPassword=//p' "$PROPS")}"
 else
+  echo "WARNING: --allow-debug-key given; signing with the DEBUG keystore." >&2
+  echo "These APKs cannot update release-signed installs. Do not publish them." >&2
   KS="${RIDEDISTANCE_KEYSTORE:-$HOME/.android/debug.keystore}"
   KS_PASS="${RIDEDISTANCE_STORE_PASS:-android}"
   ALIAS="${RIDEDISTANCE_KEY_ALIAS:-androiddebugkey}"
@@ -40,8 +60,13 @@ else
 fi
 [ -f "$KS" ] || { echo "Keystore not found: $KS"; exit 1; }
 
+# Pass passwords to apksigner via the environment, not the command line,
+# where any local user could read them from the process list.
+export RD_KS_PASS="$KS_PASS"
+export RD_KEY_PASS="$KEY_PASS"
+
 mkdir -p dist
-rm -f dist/RideDistance-*.apk dist/*.idsig
+rm -f dist/RideDistance-arm64.apk dist/RideDistance-universal.apk
 
 if [ -f "$SIGNED" ]; then
   echo "Using Gradle-signed release APK."
@@ -52,7 +77,7 @@ else
   SRC="$UNSIGNED"
   "$BT/apksigner" sign \
     --ks "$KS" --ks-key-alias "$ALIAS" \
-    --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+    --ks-pass env:RD_KS_PASS --key-pass env:RD_KEY_PASS \
     --out dist/RideDistance-universal.apk "$SRC"
 fi
 
@@ -64,7 +89,7 @@ zip -q -d dist/RideDistance-arm64.apk \
 mv dist/.arm64-aligned.apk dist/RideDistance-arm64.apk
 "$BT/apksigner" sign \
   --ks "$KS" --ks-key-alias "$ALIAS" \
-  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+  --ks-pass env:RD_KS_PASS --key-pass env:RD_KEY_PASS \
   dist/RideDistance-arm64.apk
 
 echo "Verifying signatures..."

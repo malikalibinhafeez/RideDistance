@@ -13,15 +13,4 @@ object FormatUtils {
             String.format(Locale.US, "%.2f KM", meters / 1000.0)
         }
     }
-
-    fun formatAccuracy(accuracyMeters: Float?): String = when {
-        accuracyMeters == null -> "accuracy unknown"
-        accuracyMeters < 20f -> "accuracy ±${accuracyMeters.roundToInt()} m"
-        else -> "accuracy ±${accuracyMeters.roundToInt()} m (poor)"
-    }
-
-    fun formatLocationAge(timestampMillis: Long): String {
-        val ageMinutes = ((System.currentTimeMillis() - timestampMillis) / 60_000).coerceAtLeast(0)
-        return if (ageMinutes < 1) "just now" else "$ageMinutes min ago"
-    }
 }
