@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and OCR run silently, the floating bubble shows a badge with Rs/km
   (or the fare), and the rider taps the bubble to see the full panel.
   A new offer updates the badge/panel in place; back on the request
-  list the badge clears.
+  list the badge clears. Panel buttons: one big full-width Minimize
+  at the bottom and a corner cross that hides the bubble completely;
+  no Close button next to Minimize to tap by mistake.
 
 ### Fixed
 

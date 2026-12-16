@@ -174,7 +174,7 @@ overlay + location. RideDistance does not attempt to bypass MIUI restrictions.
 6. **Show Route** opens the OpenStreetMap screen with the route line.
 7. **Manual Edit** opens the map search. You can search Pakistani areas/roads/societies,
    tap the map, and drag markers. GPS is not required for manual selection.
-8. **Minimize** collapses the bubble; **Close** stops the service.
+8. Tap the bubble to open the panel (it never opens by itself); the bubble badge shows Rs/km when a ride is detected. **Minimize** (big bottom button) collapses back to the bubble; the corner **✕** hides the bubble completely and stops the overlay.
 
 **Demo mode** on Home loads clearly labelled sample Lahore locations. Distances shown in
 demo mode are still real OSRM route calculations between those sample coordinates; no

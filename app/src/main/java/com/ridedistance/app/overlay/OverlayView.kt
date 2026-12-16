@@ -204,13 +204,18 @@ fun OverlayUi(
                     ) {
                         Text("RideDistance", fontWeight = FontWeight.Bold, color = RankHiveYellow)
                     }
-                    Text(
-                        "✕",
-                        color = MutedText,
+                    // Corner cross: hides the bubble completely
+                    // (stops the overlay). Kept far from Minimize
+                    // at the bottom so it is not tapped by mistake;
+                    // 48dp tap target, visually just a cross.
+                    Box(
                         modifier = Modifier
-                            .clickable { onAction(OverlayAction.CLOSE) }
-                            .padding(6.dp)
-                    )
+                            .size(48.dp)
+                            .clickable { onAction(OverlayAction.CLOSE) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("✕", color = MutedText, fontSize = 18.sp)
+                    }
                 }
 
 
@@ -241,10 +246,13 @@ fun OverlayUi(
                     Text(errorText, color = DangerRed, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }
 
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallOutlined("Minimize", Modifier.weight(1f)) { onAction(OverlayAction.MINIMIZE) }
-                    SmallOutlined("Close", Modifier.weight(1f)) { onAction(OverlayAction.CLOSE) }
-                }
+                // One big full-width Minimize: the only bottom
+                // button, so there is no Close next to it to tap
+                // by mistake. Closing is the corner cross above.
+                SmallOutlined(
+                    "Minimize",
+                    Modifier.fillMaxWidth().padding(top = 10.dp).height(56.dp)
+                ) { onAction(OverlayAction.MINIMIZE) }
 
                 Text(
                     "Free by RankHive",
@@ -291,8 +299,8 @@ private fun DistanceRow(label: String, value: String, highlight: Boolean = false
 
 @Composable
 private fun SmallOutlined(text: String, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = modifier.height(34.dp), shape = RoundedCornerShape(10.dp)) {
-        Text(text, fontSize = 11.sp)
+    OutlinedButton(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(12.dp)) {
+        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }
 
