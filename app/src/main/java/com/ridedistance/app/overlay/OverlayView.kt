@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -49,6 +47,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ridedistance.app.R
+import com.ridedistance.app.autodetect.FareParser
 import com.ridedistance.app.data.RideSession
 import com.ridedistance.app.data.model.DistanceFormat
 import com.ridedistance.app.ui.AccentGreen
@@ -59,6 +58,7 @@ import com.ridedistance.app.ui.MutedText
 import com.ridedistance.app.ui.RideDistanceTheme
 import com.ridedistance.app.utils.FormatUtils
 import kotlinx.coroutines.CancellationException
+import java.util.Locale
 
 enum class OverlayAction { TOGGLE, CAPTURE, CALCULATE, MANUAL, MAP, MINIMIZE, CLOSE }
 
@@ -191,12 +191,25 @@ fun OverlayUi(
                     Text("DEMO — sample locations", color = DangerRed, fontSize = 11.sp)
                 }
 
+                // Simple panel, like other driver-helper apps: the
+                // numbers big, addresses small, no action buttons.
+                // Manual Capture/Map live on the Home screen.
                 AddressLine("Pickup", session.pickup?.displayName ?: session.pickupLabel)
                 AddressLine("Drop-off", session.dropoff?.displayName ?: session.dropoffLabel)
 
-                DistanceRow("Pickup (from you)", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
-                DistanceRow("Ride (pickup to drop-off)", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))
+                DistanceRow("Pickup", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
+                DistanceRow("Ride", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))
                 DistanceRow("Total", FormatUtils.formatDistance(session.totalDistanceMeters, format), highlight = true)
+                session.farePkr?.let { fare ->
+                    DistanceRow("Fare", "PKR $fare")
+                }
+                FareParser.farePerKm(session.farePkr, session.totalDistanceMeters)?.let { perKm ->
+                    DistanceRow(
+                        "Rs/km",
+                        String.format(Locale.US, "%.1f", perKm),
+                        highlight = true
+                    )
+                }
 
                 if (session.isCalculating) {
                     Text("Calculating…", color = MutedText, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
@@ -209,15 +222,7 @@ fun OverlayUi(
                     Text(errorText, color = DangerRed, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }
 
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton("Capture & Calculate", Modifier.weight(1f)) { onAction(OverlayAction.CAPTURE) }
-                    SmallButton("Manual Edit", Modifier.weight(1f)) { onAction(OverlayAction.MANUAL) }
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton("Calculate", Modifier.weight(1f)) { onAction(OverlayAction.CALCULATE) }
-                    SmallButton("Show Route", Modifier.weight(1f)) { onAction(OverlayAction.MAP) }
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallOutlined("Minimize", Modifier.weight(1f)) { onAction(OverlayAction.MINIMIZE) }
                     SmallOutlined("Close", Modifier.weight(1f)) { onAction(OverlayAction.CLOSE) }
                 }
@@ -228,10 +233,11 @@ fun OverlayUi(
 
 @Composable
 private fun AddressLine(label: String, value: String?) {
+    if (value.isNullOrBlank()) return
     Text(
-        "$label: ${value ?: "not set"}",
-        color = if (value == null) MutedText else Color.White,
-        fontSize = 12.sp,
+        "$label: $value",
+        color = MutedText,
+        fontSize = 11.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(top = 4.dp)
@@ -245,24 +251,14 @@ private fun DistanceRow(label: String, value: String, highlight: Boolean = false
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = MutedText, fontSize = 12.sp)
+        Text(label, color = MutedText, fontSize = 14.sp)
         Text(
             value,
             color = if (highlight) AccentGreen else Color.White,
             fontWeight = if (highlight) FontWeight.Bold else FontWeight.SemiBold,
-            fontSize = if (highlight) 18.sp else 15.sp
+            fontSize = if (highlight) 22.sp else 18.sp
         )
     }
-}
-
-@Composable
-private fun SmallButton(text: String, modifier: Modifier, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.height(38.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = AppBackground),
-        shape = RoundedCornerShape(10.dp)
-    ) { Text(text, fontSize = 11.sp, maxLines = 1) }
 }
 
 @Composable

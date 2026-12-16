@@ -11,9 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - MIT license.
 - Auto-detect rides: an optional accessibility service (inDrive window only, only
-  while the overlay is running) reads pickup/drop-off addresses from a ride-offer
-  screen and automatically calculates rider -> pickup, pickup -> drop-off and total
-  in the overlay. Addresses are never logged or stored.
+  while the overlay is running) reads the pickup distance, ride distance and fare
+  inDrive already shows on a ride-offer screen and instantly pops the overlay open
+  with Pickup / Ride / Total / Fare / Rs-per-km — no geocoding, routing, GPS or
+  network in the auto path, and nothing read is logged, stored or sent anywhere.
+  The overlay panel is now just those numbers plus Minimize/Close; manual
+  Capture/Map flows remain on the Home screen.
 
 ### Fixed
 

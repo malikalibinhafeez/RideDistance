@@ -133,4 +133,66 @@ class AutoDetectTextTest {
         assertEquals(558.0, result.pickupMeters!!, 0.001)
         assertEquals(2600.0, result.rideMeters!!, 0.001)
     }
+
+    // ---- FareParser ----
+
+    // Exact lines from Malik's screenshot, in screen order.
+    private val offerLines = listOf(
+        "Ride request",
+        "4.67",
+        "(116)",
+        "4 min.",
+        "A",
+        "Main Blvd Gulberg Liberty Chowk 78d (Gulberg III, Block D1)",
+        "B",
+        "Chaudhary Muhammad Yousaf Rd 187 A (Gulberg III, Block A 2)",
+        "8 min",
+        "2,6 km",
+        "558 m",
+        "Accept for PKR80",
+        "Offer your fare",
+        "PKR88",
+        "PKR96",
+        "PKR104",
+        "Close"
+    )
+
+    @Test
+    fun screenshotFareIgnoresCounterOfferChips() {
+        assertEquals(80, FareParser.parse(offerLines))
+    }
+
+    @Test
+    fun screenshotWholeOfferParses() {
+        val screen = ScreenDistanceParser.parse(offerLines)
+        val fare = FareParser.parse(offerLines)
+        assertEquals(558.0, screen.pickupMeters!!, 0.001)
+        assertEquals(2600.0, screen.rideMeters!!, 0.001)
+        val total = screen.pickupMeters!! + screen.rideMeters!!
+        assertEquals(3158.0, total, 0.001)
+        assertEquals(80, fare)
+        assertEquals(25.3, FareParser.farePerKm(fare, total)!!, 0.05)
+    }
+
+    @Test
+    fun fareFormatsParse() {
+        assertEquals(450, FareParser.parse(listOf("Accept for PKR 450")))
+        assertEquals(300, FareParser.parse(listOf("Rs. 300")))
+        assertEquals(450, FareParser.parse(listOf("450 PKR")))
+        assertEquals(1250, FareParser.parse(listOf("Accept for PKR 1,250")))
+    }
+
+    @Test
+    fun fareWithoutAcceptLineIsSmallestAmount() {
+        // Counter-offer chips sit above the base fare.
+        assertEquals(200, FareParser.parse(listOf("PKR220", "PKR200", "PKR240")))
+    }
+
+    @Test
+    fun noFareOnScreenIsNull() {
+        assertNull(FareParser.parse(listOf("Ride request", "2,6 km", "Close")))
+        assertNull(FareParser.farePerKm(null, 3158.0))
+        assertNull(FareParser.farePerKm(80, null))
+        assertNull(FareParser.farePerKm(80, 0.0))
+    }
 }

@@ -10,16 +10,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.ridedistance.app.capture.OCRManager
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
-import com.ridedistance.app.data.SettingsRepository
-import com.ridedistance.app.data.model.Coordinate
-import com.ridedistance.app.data.model.Place
-import com.ridedistance.app.location.AppLocationManager
-import com.ridedistance.app.location.LocationResult
-import com.ridedistance.app.maps.GeocodingManager
-import com.ridedistance.app.routing.CalculationCoordinator
-import com.ridedistance.app.routing.RoutingManager
-import com.ridedistance.app.utils.PermissionHelper
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,19 +20,24 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Auto-detect: when an inDrive ride-offer screen appears, read the pickup
- * and drop-off addresses from the window's text and calculate
- * rider -> pickup, pickup -> drop-off and the total automatically, so
- * the overlay panel pops open with the three distances. No tapping
- * Capture, no screenshot, no OCR.
+ * Auto-detect, the simple way competitor driver-helper apps do it:
+ * when an inDrive ride-offer screen appears, read the numbers inDrive
+ * already computed and printed on screen — pickup distance ("558 m"),
+ * ride distance ("2,6 km") and fare ("Accept for PKR80") — and pop
+ * the overlay panel open with Pickup / Ride / Total / Fare / Rs-per-km.
+ *
+ * No geocoding, no routing, no GPS, no network, no screenshot/OCR:
+ * the panel fills instantly from screen text alone. (An earlier
+ * version geocoded the addresses first; real inDrive addresses often
+ * are not in OpenStreetMap, so that was slow and frequently showed
+ * nothing. Manual Capture/Map flows still geocode, from Home.)
  *
  * Privacy / scope, deliberately narrow:
  * - The accessibility config restricts events to the inDrive package
  *   only; other apps' windows are never delivered to this service.
  * - It only acts while the floating overlay is running (the rider
  *   started it for this shift). Overlay stopped = nothing is read.
- * - Addresses are never logged or stored. They go to the same
- *   geocoding/routing services the manual flow uses, and the result
+ * - Nothing read here is logged, stored or sent anywhere; the result
  *   lives in the in-memory ride session like every other calculation.
  * - It never taps, accepts, rejects or otherwise interacts with inDrive.
  */
@@ -50,18 +45,15 @@ class RideAutoDetectService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var debounceJob: Job? = null
-    private var detectJob: Job? = null
 
     // Dedupe: inDrive fires content-changed events constantly (fare
-    // countdown, map movement). The key is the two addresses only, so
-    // changing fare/ETA text never re-triggers a calculation. A ride
-    // that stays on screen keeps refreshing lastSeenAtMs, so it is
-    // calculated once; the same addresses offered again after being
-    // gone for a while calculate again.
+    // countdown, map movement). The key is everything the panel shows
+    // (addresses + fare + both distances), so the same offer staying
+    // on screen is shown once, while a changed fare or a distance
+    // bubble appearing late updates the panel. The same offer seen
+    // again after being gone for a while shows again.
     private var lastKey: String? = null
     private var lastSeenAtMs = 0L
-    private var lastAttemptKey: String? = null
-    private var lastAttemptAtMs = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
@@ -98,167 +90,63 @@ class RideAutoDetectService : AccessibilityService() {
         }
         if (lines.isEmpty()) return
 
+        // Everything comes from the screen text, synchronously: no
+        // network, GPS or geocoding between the offer appearing and
+        // the panel showing numbers.
         val parsed = OCRManager.parseLines(lines)
-        val pickupText = parsed.pickupGuess ?: return
-        val dropoffText = parsed.dropoffGuess ?: return
-        if (normalize(pickupText) == normalize(dropoffText)) return
+        val pickupText = parsed.pickupGuess
+        val dropoffText = parsed.dropoffGuess
+        val screen = ScreenDistanceParser.parse(lines)
+        val fare = FareParser.parse(lines)
 
-        // Unlabelled pairs (two bare addresses) need extra evidence this
-        // is really a ride-offer screen and not, say, ride history or a
-        // list of saved places: a fare must be visible on the same
-        // screen. Labelled pairs are explicit enough on their own.
-        if (!parsed.labelledPair && !hasFareSignal(lines)) return
+        // Offer-screen signature: a fare plus at least one distance
+        // bubble, or an explicitly labelled address pair with both
+        // bubbles. Anything else (history, saved places, chat) is
+        // left alone instead of popping the panel open.
+        val hasDistance = screen.pickupMeters != null || screen.rideMeters != null
+        val isOffer = (fare != null && hasDistance) ||
+            (parsed.labelledPair && screen.pickupMeters != null && screen.rideMeters != null)
+        if (!isOffer) return
+        if (pickupText != null && dropoffText != null &&
+            normalize(pickupText) == normalize(dropoffText)
+        ) {
+            return
+        }
 
-        val key = normalize(pickupText) + "|" + normalize(dropoffText)
+        val key = listOf(
+            normalize(pickupText.orEmpty()),
+            normalize(dropoffText.orEmpty()),
+            fare?.toString().orEmpty(),
+            screen.pickupMeters?.toString().orEmpty(),
+            screen.rideMeters?.toString().orEmpty()
+        ).joinToString("|")
         val now = System.currentTimeMillis()
         if (key == lastKey && now - lastSeenAtMs < DEDUPE_WINDOW_MS) {
             lastSeenAtMs = now
             return
         }
-        // Failed attempts (address not found, network) retry at most
-        // every ATTEMPT_THROTTLE_MS so a stuck screen cannot spam the
-        // geocoding service.
-        if (key == lastAttemptKey && now - lastAttemptAtMs < ATTEMPT_THROTTLE_MS) return
-        lastAttemptKey = key
-        lastAttemptAtMs = now
-
-        // A newer ride wins over an older auto-detect still resolving.
-        detectJob?.cancel()
-        detectJob = scope.launch {
-            resolveAndCalculate(key, pickupText, dropoffText, lines)
-        }
-    }
-
-    /**
-     * Layered resolution, because real inDrive addresses often do not
-     * geocode as written and some drop-off roads are not in
-     * OpenStreetMap under inDrive's name at all:
-     * 1. Both addresses geocode (query-variant chain) -> normal routed
-     *    calculation, unchanged.
-     * 2. Otherwise, if inDrive's own ride distance is on screen
-     *    ("2,6 km" by the B pin), use it for the ride leg. The pickup
-     *    leg is routed rider -> pickup when the pickup geocoded and a
-     *    fresh GPS fix exists, else inDrive's pickup token ("558 m").
-     * 3. Only when neither works do we say we could not match, instead
-     *    of inventing a number.
-     */
-    private suspend fun resolveAndCalculate(
-        key: String,
-        pickupText: String,
-        dropoffText: String,
-        lines: List<String>
-    ) {
-        // If the rider edits the ride manually while this resolves, the
-        // generation moves on and this result must not overwrite theirs.
-        val generationAtStart = RideSessionRepository.currentGeneration
-        val screen = ScreenDistanceParser.parse(lines)
-
-        // Bias geocoding toward the rider when we have a fresh fix, so
-        // same-named places resolve in the rider's city.
-        val rider = RideSessionRepository.session.value.rider
-        val near = if (rider != null && AppLocationManager.isFresh(rider)) {
-            Coordinate(rider.latitude, rider.longitude)
-        } else {
-            null
-        }
-        val pickup = GeocodingManager.searchBest(pickupText, near = near)
-        val dropoff = GeocodingManager.searchBest(dropoffText, near = near)
-
-        if (!OverlayStatusRepository.isRunning.value) return
-        if (RideSessionRepository.currentGeneration != generationAtStart) return
-
-        if (pickup != null && dropoff != null) {
-            lastKey = key
-            lastSeenAtMs = System.currentTimeMillis()
-            RideSessionRepository.setPickup(pickup)
-            RideSessionRepository.setDropoff(dropoff)
-            RideSessionRepository.setMessage("Auto-detected ride from inDrive.")
-            OverlayStatusRepository.requestExpand()
-            // Same path as CaptureReview confirm. If a manual calculation
-            // is still running, the coordinator queues this as
-            // newest-wins and the generation guard discards the older
-            // result.
-            CalculationCoordinator.calculate(applicationContext)
-            return
-        }
-
-        val rideMeters = screen.rideMeters
-        if (rideMeters == null) {
-            // Tell the rider instead of failing silently, but do not
-            // clear an existing result: setMessage keeps distances.
-            // lastKey is deliberately not set, so a later screen update
-            // (or the throttle expiring) can retry this ride.
-            RideSessionRepository.setMessage(
-                "Auto-detect saw a ride but could not match its addresses. " +
-                    "Use Capture or Manual Edit."
-            )
-            OverlayStatusRepository.requestExpand()
-            return
-        }
-
-        // Ride leg from inDrive's screen. Pickup leg: routed when we
-        // have a geocoded pickup and a fresh fix, else the screen's
-        // pickup token, else left blank with the reason in the message.
-        var pickupMeters: Double? = null
-        var pickupRouted = false
-        if (pickup != null) {
-            pickupMeters = routedPickupMeters(pickup)
-            pickupRouted = pickupMeters != null
-        }
-        if (pickupMeters == null) pickupMeters = screen.pickupMeters
-
-        if (!OverlayStatusRepository.isRunning.value) return
-        if (RideSessionRepository.currentGeneration != generationAtStart) return
-
-        // Success: remember the key so later content-change events for
-        // this same ride do not overwrite the result with a retry or a
-        // failure message.
         lastKey = key
-        lastSeenAtMs = System.currentTimeMillis()
-        val message = when {
-            pickupMeters == null ->
-                "Auto-detected from inDrive. Ride distance is inDrive's; " +
-                    "pickup distance needs GPS or a matched pickup address."
-            pickupRouted ->
-                "Auto-detected from inDrive (ride distance from inDrive screen)."
-            else ->
-                "Auto-detected from inDrive (distances from inDrive screen)."
-        }
+        lastSeenAtMs = now
+
+        // Show whatever was found, immediately. A missing leg stays
+        // blank with a short note; when its bubble appears on a later
+        // screen update the key changes and the panel refreshes.
+        val complete = screen.pickupMeters != null && screen.rideMeters != null
         RideSessionRepository.setAutoDetected(
-            pickup = pickup,
-            dropoff = dropoff,
+            pickup = null,
+            dropoff = null,
             pickupLabel = pickupText,
             dropoffLabel = dropoffText,
-            pickupMeters = pickupMeters,
-            dropoffMeters = rideMeters,
-            message = message
+            pickupMeters = screen.pickupMeters,
+            dropoffMeters = screen.rideMeters,
+            farePkr = fare,
+            message = if (complete) {
+                "From inDrive screen."
+            } else {
+                "From inDrive screen — some numbers not shown yet."
+            }
         )
         OverlayStatusRepository.requestExpand()
-    }
-
-    /**
-     * Road distance rider -> [pickup], or null when there is no fresh
-     * GPS fix (same freshness rules as CalculationCoordinator) or
-     * routing fails. Never fabricates a leg from a stale position.
-     */
-    private suspend fun routedPickupMeters(pickup: Place): Double? {
-        if (!SettingsRepository.isGpsEnabled()) return null
-        if (!PermissionHelper.hasLocationPermission(applicationContext)) return null
-        val fix = when (val result = AppLocationManager.currentFix(applicationContext)) {
-            is LocationResult.Success -> result.fix
-            is LocationResult.Failure -> return null
-        }
-        if (!AppLocationManager.isFresh(fix)) return null
-        return try {
-            RoutingManager.route(
-                Coordinate(fix.latitude, fix.longitude),
-                Coordinate(pickup.latitude, pickup.longitude)
-            ).distanceMeters
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
     }
 
     /**
@@ -324,27 +212,16 @@ class RideAutoDetectService : AccessibilityService() {
         }
     }
 
-    private fun hasFareSignal(lines: List<String>): Boolean =
-        lines.any { FARE_REGEX.containsMatchIn(it) }
-
     private fun normalize(text: String): String =
         text.lowercase(Locale.US).replace(Regex("\\s+"), " ").trim()
 
     companion object {
         const val INDRIVE_PACKAGE = "sinet.startup.inDriver"
 
-        private const val DEBOUNCE_MS = 600L
+        private const val DEBOUNCE_MS = 250L
         private const val DEDUPE_WINDOW_MS = 2 * 60_000L
-        private const val ATTEMPT_THROTTLE_MS = 15_000L
         private const val MAX_NODES = 400
         private const val MAX_LINES = 120
-
-        // "PKR 450", "Rs. 300", "450 PKR" — a fare on screen is the
-        // strongest sign this is a ride offer, not history/settings.
-        private val FARE_REGEX = Regex(
-            "\\b(?:pkr|rs\\.?)\\s*\\d|\\d+\\s*(?:pkr|rs\\.?)\\b",
-            RegexOption.IGNORE_CASE
-        )
 
         /** Whether the rider has enabled this service in Android Settings. */
         fun isEnabled(context: Context): Boolean {

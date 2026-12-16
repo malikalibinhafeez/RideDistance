@@ -24,6 +24,10 @@ data class RideSession(
     val pickupDistanceMeters: Double? = null,
     val dropoffDistanceMeters: Double? = null,
     val totalDistanceMeters: Double? = null,
+    /** Fare in whole rupees as read from the inDrive offer screen by
+     *  auto-detect; null for manual calculations. Cleared whenever the
+     *  ride inputs change so it never leaks into another ride. */
+    val farePkr: Int? = null,
     val routePoints: List<Coordinate> = emptyList(),
     val isCalculating: Boolean = false,
     val message: String? = null,
@@ -81,7 +85,8 @@ object RideSessionRepository {
             if (inputsChanged && riderAdjusted.generation == current.generation) {
                 riderAdjusted.copy(
                     generation = current.generation + 1,
-                    isCalculating = false
+                    isCalculating = false,
+                    farePkr = null
                 )
             } else {
                 riderAdjusted
@@ -98,6 +103,7 @@ object RideSessionRepository {
             pickupDistanceMeters = null,
             dropoffDistanceMeters = null,
             totalDistanceMeters = null,
+            farePkr = null,
             routePoints = emptyList(),
             demoMode = newDemoMode,
             isCalculating = false,
@@ -116,6 +122,7 @@ object RideSessionRepository {
             pickupDistanceMeters = null,
             dropoffDistanceMeters = null,
             totalDistanceMeters = null,
+            farePkr = null,
             routePoints = emptyList(),
             demoMode = newDemoMode,
             isCalculating = false,
@@ -254,6 +261,7 @@ object RideSessionRepository {
                 pickupDistanceMeters = null,
                 dropoffDistanceMeters = null,
                 totalDistanceMeters = null,
+                farePkr = null,
                 routePoints = emptyList(),
                 message = null,
                 isCalculating = false
@@ -272,6 +280,7 @@ object RideSessionRepository {
                     pickupDistanceMeters = null,
                     dropoffDistanceMeters = null,
                     totalDistanceMeters = null,
+                    farePkr = null,
                     routePoints = emptyList(),
                     message = null,
                     isCalculating = false
@@ -303,6 +312,7 @@ object RideSessionRepository {
         dropoffLabel: String?,
         pickupMeters: Double?,
         dropoffMeters: Double?,
+        farePkr: Int? = null,
         message: String
     ) = update {
         copy(
@@ -317,6 +327,7 @@ object RideSessionRepository {
             } else {
                 null
             },
+            farePkr = farePkr,
             routePoints = emptyList(),
             demoMode = false,
             isCalculating = false,
@@ -336,6 +347,7 @@ object RideSessionRepository {
             pickupDistanceMeters = null,
             dropoffDistanceMeters = null,
             totalDistanceMeters = null,
+            farePkr = null,
             routePoints = emptyList(),
             isCalculating = false,
             error = null,
@@ -356,6 +368,7 @@ object RideSessionRepository {
                 pickupDistanceMeters = null,
                 dropoffDistanceMeters = null,
                 totalDistanceMeters = null,
+                farePkr = null,
                 routePoints = emptyList(),
                 demoMode = false,
                 error = null,

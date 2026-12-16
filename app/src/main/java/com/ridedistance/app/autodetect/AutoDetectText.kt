@@ -213,3 +213,49 @@ object ScreenDistanceParser {
         )
     }
 }
+
+/**
+ * Fare read from inDrive's offer screen, in whole rupees.
+ *
+ * The screen shows several amounts: the fare itself on the accept
+ * button ("Accept for PKR80") and higher counter-offer chips
+ * ("PKR88", "PKR96", "PKR104"). The accept amount wins; without an
+ * accept line, the smallest amount is the base fare because the chips
+ * are always offers above it. This is the number the rider actually
+ * gets for accepting as-is, which is what Rs/km must be based on.
+ */
+object FareParser {
+
+    // "PKR80", "PKR 450", "Rs. 300", "450 PKR", "PKR 1,250".
+    private val amountRegex = Regex(
+        "(?:pkr|rs\\.?)\\s*([\\d,]+)|([\\d,]+)\\s*(?:pkr|rs\\.?)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private const val MAX_FARE_PKR = 1_000_000
+
+    fun parse(lines: List<String>): Int? {
+        // Prefer the accept button's amount: it is unambiguous even
+        // with counter-offer chips elsewhere on screen.
+        for (line in lines) {
+            if (line.contains("accept", ignoreCase = true)) {
+                amountsIn(line).firstOrNull()?.let { return it }
+            }
+        }
+        val all = lines.flatMap { amountsIn(it) }
+        return all.minOrNull()
+    }
+
+    private fun amountsIn(line: String): List<Int> =
+        amountRegex.findAll(line).mapNotNull { match ->
+            val raw = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            raw.replace(",", "").toIntOrNull()
+                ?.takeIf { it in 1..MAX_FARE_PKR }
+        }.toList()
+
+    /** Rupees per total kilometre, or null without a fare/total. */
+    fun farePerKm(farePkr: Int?, totalMeters: Double?): Double? {
+        if (farePkr == null || totalMeters == null || totalMeters <= 0.0) return null
+        return farePkr / (totalMeters / 1000.0)
+    }
+}
