@@ -282,13 +282,14 @@ class RideAutoDetectService : AccessibilityService() {
                         screenshotOcrBubbles()
                     }
                     if (ocrAttemptedKey != offerKey) return@launch
-                    if (bubbles != null) {
+                    val foundBubbles = bubbles
+                    if (foundBubbles != null) {
                         merged = OcrDistanceMerge.merge(
-                            screen, bubbles, prevRide, prevPickup
+                            screen, foundBubbles, prevRide, prevPickup
                         )
                         DetectDiagnostics.update {
                             it.copy(
-                                ocrTokens = describeTokens(bubbles.orEmpty()),
+                                ocrTokens = describeTokens(foundBubbles),
                                 rideMeters = merged.rideMeters,
                                 rideSource = if (merged.rideMeters != null)
                                     "OCR bubble" else "none yet",
