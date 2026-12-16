@@ -53,6 +53,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.ridedistance.app.autodetect.RideAutoDetectService
+import com.ridedistance.app.update.UpdateManager
+import com.ridedistance.app.update.VersionCompare
+import kotlinx.coroutines.launch
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
 import com.ridedistance.app.utils.FormatUtils
@@ -78,7 +81,18 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
         mutableStateOf(RideAutoDetectService.isEnabled(context))
     }
 
-    LaunchedEffect(Unit) { viewModel.refreshPermissions(context) }
+    val updateState by UpdateManager.state.collectAsStateWithLifecycle()
+    val remoteConfig by UpdateManager.config.collectAsStateWithLifecycle()
+    val dismissedAnnouncement by androidx.compose.runtime.remember {
+        com.ridedistance.app.data.SettingsRepository.dismissedAnnouncement()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshPermissions(context)
+        // Silent, throttled (6h) update + remote-config check.
+        UpdateManager.checkIfDue(context)
+    }
 
     // The rider enables auto-detect in Android Settings and comes back;
     // refresh the card state on every resume so it never lies.
@@ -119,6 +133,162 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // ---- Remote config: announcement (dismissible) ----
+            val announcement = remoteConfig.announcement
+            if (announcement.isNotEmpty() && announcement != dismissedAnnouncement) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = RankHiveYellow, contentColor = AppBackground
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            announcement,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            scope.launch {
+                                com.ridedistance.app.data.SettingsRepository
+                                    .setDismissedAnnouncement(announcement)
+                            }
+                        }) { Text("✕", color = AppBackground) }
+                    }
+                }
+            }
+
+            // ---- Remote config: banner ----
+            if (remoteConfig.bannerText.isNotEmpty()) {
+                val bannerUrl = remoteConfig.safeBannerUrl
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        if (bannerUrl != null) {
+                            try {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(bannerUrl))
+                                )
+                            } catch (_: Exception) {
+                                actions.toast(bannerUrl)
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        remoteConfig.bannerText,
+                        color = RankHiveYellow,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+
+            // ---- In-app update / forced-upgrade card ----
+            val updateInfo = updateState.update
+            val belowMin = VersionCompare.isNewer(
+                remoteConfig.minSupportedVersion, UpdateManager.currentVersion
+            )
+            if (updateInfo != null || belowMin) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            if (updateInfo != null) {
+                                "Update available: v${updateInfo.version}"
+                            } else {
+                                "Please update RideDistance"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = RankHiveYellow
+                        )
+                        Text(
+                            when {
+                                updateInfo != null && updateInfo.notes.isNotEmpty() ->
+                                    updateInfo.notes
+                                belowMin ->
+                                    "This version is no longer supported. " +
+                                        "Update to keep using RideDistance."
+                                else -> "A newer version is ready to install."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedText,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (updateState.downloading) {
+                            Text(
+                                "Downloading update… " +
+                                    "${updateState.downloadPercent ?: 0}%",
+                                color = RankHiveYellow,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                if (updateInfo != null) {
+                                    UpdateManager.downloadAndInstall(context)
+                                } else {
+                                    UpdateManager.checkIfDue(context, force = true)
+                                }
+                            },
+                            enabled = !updateState.downloading,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RankHiveYellow, contentColor = AppBackground
+                            ),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                if (updateState.downloading) "Downloading…"
+                                else if (updateInfo != null) "Update now"
+                                else "Check for update"
+                            )
+                        }
+                        if (updateInfo != null) {
+                            TextButton(onClick = { UpdateManager.openReleasePage(context) }) {
+                                Text("Open release page instead")
+                            }
+                        }
+                    }
+                }
+            }
+            updateState.message?.let { message ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            message,
+                            color = WarningAmber,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(vertical = 12.dp)
+                        )
+                        TextButton(onClick = { UpdateManager.dismissMessage() }) {
+                            Text("✕")
+                        }
+                    }
+                }
+            }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = CardBackground),
                 shape = RoundedCornerShape(20.dp),
@@ -370,6 +540,23 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                     color = MutedText,
                     style = MaterialTheme.typography.bodyMedium
                 )
+                Text(
+                    "Version ${UpdateManager.currentVersion}",
+                    color = MutedText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(
+                    onClick = { UpdateManager.checkIfDue(context, force = true) },
+                    enabled = !updateState.checking
+                ) {
+                    Text(
+                        when {
+                            updateState.checking -> "Checking for updates…"
+                            updateState.upToDate -> "You are on the latest version ✓"
+                            else -> "Check for updates"
+                        }
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
         }

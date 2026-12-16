@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In-app updates via GitHub Releases: the app checks on launch (throttled
+  to once per 6 hours, plus a manual "Check for updates" button), shows an
+  update card with release notes, downloads the arm64 APK and opens the
+  installer — future features (ads, login) reach riders without sending
+  files or reinstalling. Version bumped to 1.1.0 (versionCode 2).
+- Remote config (`config/app-config.json` on main): announcement, banner
+  and minimum-supported-version can be changed for all installed apps with
+  no update; `adsEnabled` is parsed/stored for future ads. Last good config
+  is cached for offline display.
 - MIT license.
 - Auto-detect rides: an optional accessibility service (inDrive window only, only
   while the overlay is running) reads the pickup distance, ride distance and fare

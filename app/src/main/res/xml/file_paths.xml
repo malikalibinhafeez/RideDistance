@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider paths: only the app-specific Download folder, where the
+     in-app update APK is downloaded before handing it to the installer. -->
+<paths>
+    <external-files-path
+        name="update_downloads"
+        path="Download/" />
+</paths>

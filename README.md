@@ -96,20 +96,47 @@ the same. If a debug-key build was installed earlier, uninstall it once first.
 
 ## Publishing an update
 
-1. Increase `versionCode` and `versionName` in `app/build.gradle.kts`.
-2. Build and create the downloadable APKs:
+Installed apps check GitHub Releases on launch (at most every 6 hours) and
+offer a one-tap in-app update — no file needs to be sent to riders again.
+To publish:
+
+1. Increase `versionCode` and `versionName` in `app/build.gradle.kts`
+   (e.g. `versionName = "1.2.0"`).
+2. Build and create the downloadable APKs, signed with the **same release
+   keystore as every previous release**:
 
    ```bash
    ./gradlew assembleRelease
    ./scripts/sign-release.sh
    ```
 
-3. Publish a new GitHub Release with the **same asset names**
-   (`RideDistance-arm64.apk`, `RideDistance-universal.apk`).
-4. Share the same `releases/latest/download/RideDistance-arm64.apk` link. Android offers an
-   in-place update because the package name and signing key are unchanged.
+3. Create a GitHub Release tagged `vX.Y.Z` matching `versionName`
+   (e.g. `v1.2.0`), with the **same asset names**
+   (`RideDistance-arm64.apk`, `RideDistance-universal.apk`). The release
+   notes are shown in the app's update card.
+4. Done. Riders see "Update available" on the home screen, tap Update, and
+   confirm the install. The first install for a new rider still uses the
+   `releases/latest/download/RideDistance-arm64.apk` link.
 
-Never change `applicationId` or the signing key after riders install the app.
+Never change `applicationId` or the signing key after riders install the
+app, and back up the release keystore — losing it ends in-place updates
+for everyone.
+
+## Remote config (no update needed)
+
+`config/app-config.json` on the `main` branch is fetched by installed apps
+on launch. Editing it changes behaviour for everyone with **no app
+update**:
+
+```json
+{"announcement": "", "bannerText": "", "bannerUrl": "", "adsEnabled": false, "minSupportedVersion": "1.0.0"}
+```
+
+- `announcement` — yellow dismissible notice on the home screen.
+- `bannerText` / `bannerUrl` — tappable banner card (https URL only).
+- `adsEnabled` — reserved for future ads; parsed and stored, no ads yet.
+- `minSupportedVersion` — builds older than this see a persistent
+  "please update" card.
 
 ## First-time permissions
 

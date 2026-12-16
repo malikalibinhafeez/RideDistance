@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ridedistance.app.data.model.DistanceFormat
@@ -49,6 +50,9 @@ object SettingsRepository {
     private val KEY_GPS_ENABLED = booleanPreferencesKey("gps_enabled")
     private val KEY_ROUTING_URL = stringPreferencesKey("routing_base_url")
     private val KEY_GEOCODING_URL = stringPreferencesKey("geocoding_base_url")
+    private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+    private val KEY_CACHED_REMOTE_CONFIG = stringPreferencesKey("cached_remote_config")
+    private val KEY_DISMISSED_ANNOUNCEMENT = stringPreferencesKey("dismissed_announcement")
 
     @Volatile
     private var store: DataStore<Preferences>? = null
@@ -150,6 +154,30 @@ object SettingsRepository {
         val normalized = validateServiceUrl(value) ?: return false
         edit { prefs -> prefs[KEY_GEOCODING_URL] = normalized }
         return true
+    }
+
+    // ---- In-app update / remote config bookkeeping ----
+
+    suspend fun getLastUpdateCheckMs(): Long =
+        preferences().map { it[KEY_LAST_UPDATE_CHECK_MS] ?: 0L }.first()
+
+    suspend fun setLastUpdateCheckMs(value: Long) = edit { prefs ->
+        prefs[KEY_LAST_UPDATE_CHECK_MS] = value
+    }
+
+    /** Last successfully fetched remote-config JSON, for offline display. */
+    suspend fun getCachedRemoteConfig(): String? =
+        preferences().map { it[KEY_CACHED_REMOTE_CONFIG] }.first()
+
+    suspend fun setCachedRemoteConfig(json: String) = edit { prefs ->
+        prefs[KEY_CACHED_REMOTE_CONFIG] = json
+    }
+
+    fun dismissedAnnouncement(): Flow<String?> =
+        preferences().map { it[KEY_DISMISSED_ANNOUNCEMENT] }.flowOn(Dispatchers.IO)
+
+    suspend fun setDismissedAnnouncement(text: String) = edit { prefs ->
+        prefs[KEY_DISMISSED_ANNOUNCEMENT] = text
     }
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {
