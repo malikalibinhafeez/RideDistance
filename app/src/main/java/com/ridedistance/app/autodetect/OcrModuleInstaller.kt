@@ -26,7 +26,7 @@ object OcrModuleInstaller {
                 .addApi(recognizer)
                 .build()
             val client = ModuleInstall.getClient(context)
-            client.areModulesAvailable(request)
+            client.areModulesAvailable(recognizer)
                 .addOnSuccessListener { response ->
                     DetectDiagnostics.update {
                         it.copy(
