@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.ridedistance.app.BuildConfig
+import com.ridedistance.app.analytics.InstallCounter
 import com.ridedistance.app.data.SettingsRepository
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -90,6 +91,9 @@ object UpdateManager {
                 SettingsRepository.getCachedRemoteConfig()?.let { cached ->
                     parseRemoteConfig(cached)?.let { _config.value = it }
                 }
+                // Anonymous install/active counting (kill-switch in
+                // remote config). Independent of the 6h update throttle.
+                InstallCounter.maybePing(_config.value.analyticsEnabled)
                 val last = SettingsRepository.getLastUpdateCheckMs()
                 val due = force || System.currentTimeMillis() - last >= CHECK_INTERVAL_MS
                 if (!due) return@launch

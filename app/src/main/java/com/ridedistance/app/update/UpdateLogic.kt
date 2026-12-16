@@ -121,6 +121,7 @@ data class RemoteConfig(
     val bannerText: String = "",
     val bannerUrl: String = "",
     val adsEnabled: Boolean = false,
+    val analyticsEnabled: Boolean = true,
     val minSupportedVersion: String = ""
 ) {
     /** Banner tap target, only when it is a plain https URL. */
@@ -148,11 +149,18 @@ fun parseRemoteConfig(json: String): RemoteConfig? {
         ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
         ?.asBoolean ?: false
 
+    // Kill-switch for anonymous install counting; default ON, only an
+    // explicit false in remote config turns it off.
+    val analytics = root.get("analyticsEnabled")
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
+        ?.asBoolean ?: true
+
     return RemoteConfig(
         announcement = stringField("announcement").take(300),
         bannerText = stringField("bannerText").take(200),
         bannerUrl = stringField("bannerUrl"),
         adsEnabled = ads,
+        analyticsEnabled = analytics,
         minSupportedVersion = stringField("minSupportedVersion")
     )
 }
