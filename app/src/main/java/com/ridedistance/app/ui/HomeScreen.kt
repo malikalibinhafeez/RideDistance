@@ -307,8 +307,8 @@ fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Floating overlay", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        if (overlayRunning) "Overlay is active. Open inDrive — when a ride is detected the bubble shows Rs/km; tap it to see full numbers."
-                        else "Start the bubble, then open inDrive. It stays over other apps where Android allows.",
+                        if (overlayRunning) "Overlay is active. Ride aaye to bubble par Rs/km dikhega — tap = panel, Minimize = bubble, \u2715 = bubble ghaib."
+                        else "Start Overlay dabayein, phir inDrive kholein. Ride aaye to bubble par Rs/km dikhega; tap karne se panel khulega.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText
                     )

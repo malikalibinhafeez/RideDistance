@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -35,6 +36,7 @@ object SettingsRepository {
     private val KEY_DISTANCE_FORMAT = stringPreferencesKey("distance_format")
     private val KEY_OVERLAY_ALPHA = floatPreferencesKey("overlay_alpha")
     private val KEY_BUBBLE_SIZE = floatPreferencesKey("bubble_size_dp")
+    private val KEY_PANEL_AUTO_OPEN = booleanPreferencesKey("panel_auto_open")
     private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     private val KEY_CACHED_REMOTE_CONFIG = stringPreferencesKey("cached_remote_config")
     private val KEY_DISMISSED_ANNOUNCEMENT = stringPreferencesKey("dismissed_announcement")
@@ -82,6 +84,16 @@ object SettingsRepository {
 
     suspend fun setOverlayAlpha(value: Float) = edit { prefs ->
         prefs[KEY_OVERLAY_ALPHA] = sanitize(value, DEFAULT_ALPHA, MIN_ALPHA, MAX_ALPHA)
+    }
+
+    /** Panel auto-open on ride detection. Default OFF: the rider
+     * taps the bubble when he wants the panel. */
+    fun panelAutoOpen(): Flow<Boolean> = preferences().map { prefs ->
+        prefs[KEY_PANEL_AUTO_OPEN] ?: false
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun setPanelAutoOpen(value: Boolean) = edit { prefs ->
+        prefs[KEY_PANEL_AUTO_OPEN] = value
     }
 
     suspend fun setBubbleSizeDp(value: Float) = edit { prefs ->

@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,8 @@ fun SettingsScreen(onBack: () -> Unit) {
         .collectAsStateWithLifecycle(SettingsRepository.DEFAULT_ALPHA)
     val bubbleSize by remember { SettingsRepository.bubbleSizeDp() }
         .collectAsStateWithLifecycle(SettingsRepository.DEFAULT_BUBBLE_SIZE_DP)
+    val panelAutoOpen by remember { SettingsRepository.panelAutoOpen() }
+        .collectAsStateWithLifecycle(false)
 
     Scaffold(topBar = {
         TopAppBar(
@@ -94,6 +98,29 @@ fun SettingsScreen(onBack: () -> Unit) {
                     "Bubble size: ${bubbleSize.roundToInt()} dp",
                     fontWeight = FontWeight.SemiBold
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Panel auto-open", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Off: tap the bubble to see numbers. " +
+                                "On: panel opens by itself on a ride.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedText
+                        )
+                    }
+                    Switch(
+                        checked = panelAutoOpen,
+                        onCheckedChange = { value ->
+                            scope.launch {
+                                SettingsRepository.setPanelAutoOpen(value)
+                            }
+                        }
+                    )
+                }
                 Slider(
                     value = bubbleSize,
                     onValueChange = { value ->

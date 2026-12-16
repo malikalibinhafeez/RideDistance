@@ -17,7 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at the bottom and a corner cross that hides the bubble completely;
   no Close button next to Minimize to tap by mistake. Panel is more
   compact (narrower, smaller type) while Minimize/cross tap targets
-  stay large.
+  stay large. Bubble badge and panel Rs/km carry a colour cue
+  (green >= 35, yellow 25-35, red-ish < 25). Settings gains a
+  "Panel auto-open" toggle, off by default. OCR now waits ~900ms
+  for the map bubble to render and retries once ~1.2s later, which
+  was the main cause of blank ride values on device.
 
 ### Fixed
 

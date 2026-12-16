@@ -16,6 +16,7 @@ import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
+import com.ridedistance.app.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -90,6 +91,7 @@ class RideAutoDetectService : AccessibilityService() {
     private var ocrFailureKey: String? = null
     private var ocrFailureCount = 0
     private var staleClearJob: Job? = null
+    private var panelAutoOpen = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
@@ -110,6 +112,9 @@ class RideAutoDetectService : AccessibilityService() {
         super.onServiceConnected()
         // Fetch the OCR model early so the first offer works.
         OcrModuleInstaller.requestInstall(this)
+        scope.launch {
+            SettingsRepository.panelAutoOpen().collect { panelAutoOpen = it }
+        }
     }
 
     override fun onInterrupt() {
@@ -224,13 +229,32 @@ class RideAutoDetectService : AccessibilityService() {
             ocrAttemptedKey = offerKey
             lastScreenshotAtMs = now
             ocrJob?.cancel()
+            // Publish what the text tree already gave (fare badge
+            // shows immediately), then OCR in the background.
+            publish(pickupText, dropoffText, screen, fare)
+            publishedOfferKey = offerKey
             ocrJob = scope.launch {
-                val bubbles = withTimeoutOrNull(OCR_TIMEOUT_MS) {
-                    screenshotOcrBubbles()
+                // The map bubble is often still animating/rendering
+                // when the offer is first detected; shooting too
+                // early was the main cause of blank ride values on
+                // device. Wait, shoot, and retry once if the yellow
+                // bubble was not found. Nothing covers the map now
+                // (panel stays as bubble), so waiting is safe.
+                var bubbles: List<OcrBubble>? = null
+                var merged = screen
+                for (attempt in 0..1) {
+                    delay(if (attempt == 0) OCR_FIRST_DELAY_MS else OCR_RETRY_DELAY_MS)
+                    if (ocrAttemptedKey != offerKey) return@launch
+                    lastScreenshotAtMs = System.currentTimeMillis()
+                    bubbles = withTimeoutOrNull(OCR_TIMEOUT_MS) {
+                        screenshotOcrBubbles()
+                    }
+                    if (ocrAttemptedKey != offerKey) return@launch
+                    if (bubbles != null) {
+                        merged = OcrDistanceMerge.merge(screen, bubbles)
+                        if (merged.rideMeters != null) break
+                    }
                 }
-                // A newer offer may have replaced this one meanwhile;
-                // never overwrite it with stale numbers.
-                if (ocrAttemptedKey != offerKey) return@launch
                 if (bubbles == null) {
                     // OCR itself failed (model not downloaded yet /
                     // screenshot denied): do not mark this offer as
@@ -246,14 +270,9 @@ class RideAutoDetectService : AccessibilityService() {
                         ocrAttemptedKey = null
                         lastKey = null
                     }
-                    publish(pickupText, dropoffText, screen, fare)
-                    publishedOfferKey = offerKey
                     return@launch
                 }
-                val merged = OcrDistanceMerge.merge(screen, bubbles)
                 if (merged.rideMeters != null) {
-                    // Final key includes the ride leg so the same offer
-                    // staying on screen does not re-trigger anything.
                     lastKey = listOf(
                         normalize(pickupText.orEmpty()),
                         normalize(dropoffText.orEmpty()),
@@ -262,9 +281,9 @@ class RideAutoDetectService : AccessibilityService() {
                         merged.rideMeters.toString()
                     ).joinToString("|")
                     lastSeenAtMs = System.currentTimeMillis()
+                    publish(pickupText, dropoffText, merged, fare)
+                    publishedOfferKey = offerKey
                 }
-                publish(pickupText, dropoffText, merged, fare)
-                publishedOfferKey = offerKey
             }
             return
         }
@@ -295,9 +314,11 @@ class RideAutoDetectService : AccessibilityService() {
                 "From inDrive screen — some numbers not shown yet."
             }
         )
-        // Deliberately no auto-expand: the panel opens only when
-        // the rider taps the bubble. The session update alone
-        // refreshes the bubble badge (and the panel, if open).
+        // No auto-expand by default: the panel opens only when the
+        // rider taps the bubble. The session update alone refreshes
+        // the bubble badge (and the panel, if open). Riders who
+        // enable "Panel auto-open" in Settings get the old behaviour.
+        if (panelAutoOpen) OverlayStatusRepository.requestExpand()
     }
 
     /**
@@ -557,6 +578,8 @@ class RideAutoDetectService : AccessibilityService() {
         private const val OCR_TIMEOUT_MS = 2_500L
         private const val STALE_CLEAR_MS = 1_000L
         private const val MAX_OCR_FAILURE_RETRIES = 3
+        private const val OCR_FIRST_DELAY_MS = 900L
+        private const val OCR_RETRY_DELAY_MS = 1_200L
         private const val MAP_CROP_FRACTION = 0.65
         private const val DEDUPE_WINDOW_MS = 2 * 60_000L
         private const val MAX_NODES = 400

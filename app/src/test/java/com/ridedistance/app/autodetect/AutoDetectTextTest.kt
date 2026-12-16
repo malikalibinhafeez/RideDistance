@@ -156,7 +156,7 @@ class AutoDetectTextTest {
     @Test
     fun ocrBubbleFillsMissingRide() {
         val text = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
-        val merged = OcrDistanceMerge.merge(
+        val merged = OcrDistanceMerge.mergeLines(
             text, listOf("30 min", "12,9 km", "~1,2 km", "PKR200")
         )
         assertEquals(1200.0, merged.pickupMeters!!, 0.001)
@@ -168,17 +168,17 @@ class AutoDetectTextTest {
         val text = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
         assertEquals(
             12900.0,
-            OcrDistanceMerge.merge(text, listOf("30 min 12,9 km"))
+            OcrDistanceMerge.mergeLines(text, listOf("30 min 12,9 km"))
                 .rideMeters!!, 0.001
         )
         assertEquals(
             12900.0,
-            OcrDistanceMerge.merge(text, listOf("30 min", "12.9 km"))
+            OcrDistanceMerge.mergeLines(text, listOf("30 min", "12.9 km"))
                 .rideMeters!!, 0.001
         )
         assertEquals(
             11700.0,
-            OcrDistanceMerge.merge(text, listOf("29 min", "11,7km"))
+            OcrDistanceMerge.mergeLines(text, listOf("29 min", "11,7km"))
                 .rideMeters!!, 0.001
         )
     }
@@ -189,7 +189,7 @@ class AutoDetectTextTest {
         // token put a wrong 3.00 KM on the panel on device, so the
         // ride leg now stays blank instead.
         val text = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
-        val merged = OcrDistanceMerge.merge(
+        val merged = OcrDistanceMerge.mergeLines(
             text, listOf("30 mm", "12,9 km", "1,2 km")
         )
         assertNull(merged.rideMeters)
@@ -200,22 +200,22 @@ class AutoDetectTextTest {
         val complete = ScreenDistances(pickupMeters = 1200.0, rideMeters = 12900.0)
         assertEquals(
             12900.0,
-            OcrDistanceMerge.merge(complete, listOf("30 min", "9,9 km"))
+            OcrDistanceMerge.mergeLines(complete, listOf("30 min", "9,9 km"))
                 .rideMeters!!, 0.001
         )
         val partial = ScreenDistances(pickupMeters = 1200.0, rideMeters = null)
         // OCR found only the pickup value again: no ride invented.
         assertNull(
-            OcrDistanceMerge.merge(partial, listOf("1,2 km")).rideMeters
+            OcrDistanceMerge.mergeLines(partial, listOf("1,2 km")).rideMeters
         )
         // Two unknown tokens: ambiguous, stays blank.
         assertNull(
-            OcrDistanceMerge.merge(
+            OcrDistanceMerge.mergeLines(
                 partial, listOf("12,9 km", "4,5 km", "1,2 km")
             ).rideMeters
         )
         // Empty OCR (model not ready / screenshot denied): unchanged.
-        assertNull(OcrDistanceMerge.merge(partial, emptyList()).rideMeters)
+        assertNull(OcrDistanceMerge.mergeLines(partial, emptyList()).rideMeters)
     }
 
     // ---- Device screenshots 2026-12-16 (run #33) ----
@@ -339,9 +339,19 @@ class AutoDetectTextTest {
 
     @Test
     fun bubbleBadgeLabel() {
-        assertEquals("55/km", BubbleBadge.label(252, 4600.0))
+        assertEquals("55", BubbleBadge.label(252, 4600.0))
         assertEquals("PKR 252", BubbleBadge.label(252, null))
         assertNull(BubbleBadge.label(null, 4600.0))
         assertNull(BubbleBadge.label(null, null))
+    }
+
+    @Test
+    fun rsKmCueThresholds() {
+        assertEquals(RsKmCue.GOOD, RsKmCueClassifier.classify(35.0))
+        assertEquals(RsKmCue.GOOD, RsKmCueClassifier.classify(54.8))
+        assertEquals(RsKmCue.NEUTRAL, RsKmCueClassifier.classify(34.9))
+        assertEquals(RsKmCue.NEUTRAL, RsKmCueClassifier.classify(25.0))
+        assertEquals(RsKmCue.LOW, RsKmCueClassifier.classify(24.9))
+        assertEquals(RsKmCue.NEUTRAL, RsKmCueClassifier.classify(null))
     }
 }

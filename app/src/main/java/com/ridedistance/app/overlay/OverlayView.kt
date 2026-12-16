@@ -49,6 +49,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ridedistance.app.R
 import com.ridedistance.app.autodetect.BubbleBadge
 import com.ridedistance.app.autodetect.FareParser
+import com.ridedistance.app.autodetect.RsKmCue
+import com.ridedistance.app.autodetect.RsKmCueClassifier
 import com.ridedistance.app.data.RideSession
 import com.ridedistance.app.data.model.DistanceFormat
 import com.ridedistance.app.ui.RankHiveYellow
@@ -146,6 +148,9 @@ fun OverlayUi(
             val badge = BubbleBadge.label(
                 session.farePkr, session.totalDistanceMeters
             )
+            val badgeColor = rsKmColor(
+                FareParser.farePerKm(session.farePkr, session.totalDistanceMeters)
+            )
             Column(
                 modifier = Modifier
                     .graphicsLayer { this.alpha = alpha }
@@ -169,7 +174,7 @@ fun OverlayUi(
                 if (badge != null) {
                     Text(
                         badge,
-                        color = RankHiveYellow,
+                        color = badgeColor,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -234,7 +239,8 @@ fun OverlayUi(
                     DistanceRow(
                         "Rs/km",
                         String.format(Locale.US, "%.1f", perKm),
-                        highlight = true
+                        highlight = true,
+                        valueColor = rsKmColor(perKm)
                     )
                 }
 
@@ -281,7 +287,12 @@ private fun AddressLine(label: String, value: String?) {
 }
 
 @Composable
-private fun DistanceRow(label: String, value: String, highlight: Boolean = false) {
+private fun DistanceRow(
+    label: String,
+    value: String,
+    highlight: Boolean = false,
+    valueColor: Color? = null
+) {
     Row(
         Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -290,7 +301,7 @@ private fun DistanceRow(label: String, value: String, highlight: Boolean = false
         Text(label, color = MutedText, fontSize = 13.sp)
         Text(
             value,
-            color = if (highlight) RankHiveYellow else Color.White,
+            color = valueColor ?: if (highlight) RankHiveYellow else Color.White,
             fontWeight = if (highlight) FontWeight.Bold else FontWeight.SemiBold,
             fontSize = if (highlight) 20.sp else 16.sp
         )
@@ -372,3 +383,11 @@ private fun Modifier.dragAndTap(
         if (!dragging && !canceled) onTap()
     }
 }
+
+/** Subtle Rs/km colour cue, shared by bubble badge and panel row. */
+private fun rsKmColor(perKm: Double?): Color =
+    when (RsKmCueClassifier.classify(perKm)) {
+        RsKmCue.GOOD -> Color(0xFF8FE388)
+        RsKmCue.NEUTRAL -> RankHiveYellow
+        RsKmCue.LOW -> Color(0xFFFF8A80)
+    }

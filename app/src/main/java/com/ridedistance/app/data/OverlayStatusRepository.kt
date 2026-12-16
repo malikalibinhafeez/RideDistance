@@ -19,6 +19,15 @@ object OverlayStatusRepository {
         _lastMessage.value = value
     }
 
+    // Only used when the rider enables "Panel auto-open" in
+    // Settings (default off: tap the bubble to open).
+    private val _expandRequests = MutableStateFlow(0L)
+    val expandRequests: StateFlow<Long> = _expandRequests.asStateFlow()
+
+    fun requestExpand() {
+        _expandRequests.value += 1
+    }
+
     // Auto-detect asks the panel to minimise when the offer screen
     // goes away (back to the request list), so stale numbers do not
     // sit over unrelated screens.

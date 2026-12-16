@@ -87,6 +87,17 @@ class OverlayService : Service() {
         // when the offer screen goes away.
         serviceScope.launch {
             var first = true
+            OverlayStatusRepository.expandRequests.collect {
+                if (first) {
+                    first = false
+                } else {
+                    expanded.value = true
+                    refreshOverlayLayout()
+                }
+            }
+        }
+        serviceScope.launch {
+            var first = true
             OverlayStatusRepository.minimizeRequests.collect {
                 if (first) {
                     first = false

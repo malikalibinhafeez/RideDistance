@@ -328,7 +328,7 @@ object OcrDistanceMerge {
     }
 
     /** Lines-only convenience: one colour-unknown block. */
-    fun merge(text: ScreenDistances, ocrLines: List<String>): ScreenDistances =
+    fun mergeLines(text: ScreenDistances, ocrLines: List<String>): ScreenDistances =
         merge(text, listOf(OcrBubble(ocrLines)))
 }
 
@@ -344,9 +344,24 @@ object BubbleBadge {
         val perKm = FareParser.farePerKm(farePkr, totalMeters)
         return when {
             perKm != null ->
-                String.format(java.util.Locale.US, "%.0f/km", perKm)
+                String.format(java.util.Locale.US, "%.0f", perKm)
             farePkr != null -> "PKR $farePkr"
             else -> null
         }
+    }
+}
+
+/** Colour cue for Rs/km: is this ride worth taking at a glance? */
+enum class RsKmCue { GOOD, NEUTRAL, LOW }
+
+object RsKmCueClassifier {
+    const val GOOD_THRESHOLD = 35.0
+    const val LOW_THRESHOLD = 25.0
+
+    fun classify(perKm: Double?): RsKmCue = when {
+        perKm == null -> RsKmCue.NEUTRAL
+        perKm >= GOOD_THRESHOLD -> RsKmCue.GOOD
+        perKm < LOW_THRESHOLD -> RsKmCue.LOW
+        else -> RsKmCue.NEUTRAL
     }
 }
