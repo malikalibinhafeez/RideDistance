@@ -51,30 +51,23 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavController
 import com.ridedistance.app.autodetect.RideAutoDetectService
 import com.ridedistance.app.update.UpdateManager
 import com.ridedistance.app.update.VersionCompare
 import kotlinx.coroutines.launch
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
-import com.ridedistance.app.utils.FormatUtils
 import com.ridedistance.app.utils.PermissionHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(navController: NavController, actions: AppActions) {
+fun HomeScreen(actions: AppActions, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
     val viewModel: HomeViewModel = viewModel()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
-    val gpsMessage by viewModel.gpsMessage.collectAsStateWithLifecycle()
     val overlayRunning by OverlayStatusRepository.isRunning.collectAsStateWithLifecycle()
-    val captureAuthorized by OverlayStatusRepository.isCaptureAuthorized.collectAsStateWithLifecycle()
     val overlayMessage by OverlayStatusRepository.lastMessage.collectAsStateWithLifecycle()
     val session by RideSessionRepository.session.collectAsStateWithLifecycle()
-    val distanceFormat by androidx.compose.runtime.remember {
-        com.ridedistance.app.data.SettingsRepository.distanceFormat()
-    }.collectAsStateWithLifecycle(initialValue = com.ridedistance.app.data.model.DistanceFormat.KM)
 
     var showMiuiTips by remember { mutableStateOf(false) }
     var autoDetectEnabled by remember {
@@ -118,7 +111,7 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = { navController.navigate("settings") }) {
+                    IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                 }
@@ -296,62 +289,20 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Status", style = MaterialTheme.typography.titleLarge)
-                    // Coarse-only location must not read as "Ready": precise
-                    // location is what makes pickup distances trustworthy.
-                    StatusRow(
-                        label = "GPS permission",
-                        granted = permissions.locationPermission ==
-                            PermissionHelper.LocationPermission.PRECISE,
-                        readyText = "Ready",
-                        neededText = if (permissions.locationPermission ==
-                            PermissionHelper.LocationPermission.APPROXIMATE_ONLY
-                        ) {
-                            "Approximate only"
-                        } else {
-                            "Needed"
-                        }
-                    )
-                    if (permissions.locationPermission ==
-                        PermissionHelper.LocationPermission.APPROXIMATE_ONLY
-                    ) {
-                        Text(
-                            "Only approximate location is allowed. Grant precise " +
-                                "location for accurate pickup distances.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WarningAmber
-                        )
-                    }
                     StatusRow("Overlay permission", permissions.overlay)
                     StatusRow("Notifications", permissions.notifications)
                     StatusRow(
-                        label = "Screen capture consent",
-                        granted = captureAuthorized,
-                        readyText = "Authorized",
-                        neededText = "On demand",
-                        neededColor = MutedText
+                        label = "Auto-detect",
+                        granted = autoDetectEnabled,
+                        readyText = "Enabled",
+                        neededText = "Not enabled"
                     )
                     overlayMessage?.let {
                         Text(it, color = WarningAmber, style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text(
-                        gpsMessage ?: "GPS is requested only when you calculate or tap Refresh.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (gpsMessage != null) MutedText else MutedText
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { viewModel.refreshGps(context) }) { Text("Refresh GPS") }
-                        if (permissions.locationPermission !=
-                            PermissionHelper.LocationPermission.PRECISE
-                        ) {
-                            TextButton(onClick = actions.requestLocationPermission) {
-                                Text(
-                                    if (permissions.location) "Grant precise location"
-                                    else "Grant location"
-                                )
-                            }
-                        }
-                        if (!permissions.notifications) {
-                            TextButton(onClick = actions.requestNotificationPermission) { Text("Grant notifications") }
+                    if (!permissions.notifications) {
+                        TextButton(onClick = actions.requestNotificationPermission) {
+                            Text("Grant notifications")
                         }
                     }
                 }
@@ -408,7 +359,7 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                     Text(
                         "When a ride offer opens in inDrive, RideDistance reads the " +
                             "pickup and drop-off and shows pickup distance, ride " +
-                            "distance and total automatically — no tapping Capture. " +
+                            "distance and total automatically. " +
                             "Works only while the overlay is running; addresses are " +
                             "never stored.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -446,52 +397,6 @@ fun HomeScreen(navController: NavController, actions: AppActions) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedText
                     )
-                }
-            }
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardBackground),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Manual distance calculator", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Search or tap the map to pick locations. Works without OCR.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedText
-                    )
-                    Button(
-                        onClick = { navController.navigate("map") },
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(16.dp)
-                    ) { Text("Open map & calculator") }
-
-                    if (session.pickup != null || session.dropoff != null ||
-                        session.pickupLabel != null || session.dropoffLabel != null
-                    ) {
-                        Text("Pickup: ${session.pickup?.displayName ?: session.pickupLabel ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text("Drop-off: ${session.dropoff?.displayName ?: session.dropoffLabel ?: "not set"}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text("Total: ${FormatUtils.formatDistance(session.totalDistanceMeters, distanceFormat)}", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardBackground),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Demo mode", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Loads clearly labelled sample locations in Lahore. Distances are still calculated from OSRM, never invented.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedText
-                    )
-                    OutlinedButton(onClick = { viewModel.loadDemo(); actions.toast("Demo locations loaded — labelled as DEMO") }) {
-                        Text("Load demo locations")
-                    }
                 }
             }
 

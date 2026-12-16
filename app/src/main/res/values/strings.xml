@@ -3,12 +3,8 @@
     <string name="app_name">RideDistance</string>
     <string name="overlay_channel_name">Floating calculator</string>
     <string name="overlay_channel_description">Keeps the RideDistance floating button available over other apps.</string>
-    <string name="capture_channel_name">Screen capture permission</string>
-    <string name="capture_channel_description">Asks for permission to read the visible screen when you tap Capture.</string>
     <string name="overlay_notification_title">RideDistance overlay active</string>
     <string name="overlay_notification_text">Floating distance calculator is running. Tap to open.</string>
-    <string name="capture_notification_title">Screen capture permission needed</string>
-    <string name="capture_notification_text">Tap to authorize a one-time screen capture.</string>
     <string name="autodetect_service_label">RideDistance auto-detect</string>
-    <string name="autodetect_service_description">Reads the pickup and drop-off addresses on the inDrive ride screen, only while the RideDistance overlay is running, so distances can be calculated automatically. Addresses are used on this device to calculate the route and are never stored or shared. It never taps or interacts with inDrive.</string>
+    <string name="autodetect_service_description">Reads the pickup distance, ride distance and fare shown on the inDrive ride-offer screen, only while the RideDistance overlay is running, and shows the total and Rs/km. Nothing read is stored or shared. It never taps or interacts with inDrive.</string>
 </resources>

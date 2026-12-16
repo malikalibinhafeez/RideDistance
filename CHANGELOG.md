@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Dead code from the pre-simplification app, now that auto-detect reads
+  inDrive's own on-screen numbers: screen capture + ML Kit OCR, manual
+  map/pin selection (osmdroid), Nominatim geocoding, OSRM routing, GPS
+  location, demo mode and their screens, settings, permissions
+  (location, media-projection/location foreground-service types) and
+  dependencies (ML Kit, osmdroid, Play Services Location, Retrofit,
+  Navigation Compose; material-icons-extended slimmed to core). The
+  address text parser auto-detect relies on moved to
+  `autodetect/RideTextParser.kt`. Home is now just overlay start/stop,
+  auto-detect status, updates/announcements and branding; Settings
+  keeps distance format, panel transparency and bubble size. No change
+  to auto-detect, panel, update or remote-config behaviour.
+
 ### Changed
 
 - Re-themed to the RankHive brand (black + honey yellow): app theme, overlay
@@ -32,8 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inDrive already shows on a ride-offer screen and instantly pops the overlay open
   with Pickup / Ride / Total / Fare / Rs-per-km — no geocoding, routing, GPS or
   network in the auto path, and nothing read is logged, stored or sent anywhere.
-  The overlay panel is now just those numbers plus Minimize/Close; manual
-  Capture/Map flows remain on the Home screen.
+  The overlay panel is now just those numbers plus Minimize/Close.
 
 ### Fixed
 

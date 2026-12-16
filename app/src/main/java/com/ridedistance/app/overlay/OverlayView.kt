@@ -60,7 +60,7 @@ import com.ridedistance.app.utils.FormatUtils
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
-enum class OverlayAction { TOGGLE, CAPTURE, CALCULATE, MANUAL, MAP, MINIMIZE, CLOSE }
+enum class OverlayAction { TOGGLE, MINIMIZE, CLOSE }
 
 /**
  * Hosts a ComposeView in a normal FrameLayout. ComposeView itself is final, and
@@ -187,15 +187,11 @@ fun OverlayUi(
                     )
                 }
 
-                if (session.demoMode) {
-                    Text("DEMO — sample locations", color = DangerRed, fontSize = 11.sp)
-                }
 
                 // Simple panel, like other driver-helper apps: the
                 // numbers big, addresses small, no action buttons.
-                // Manual Capture/Map live on the Home screen.
-                AddressLine("Pickup", session.pickup?.displayName ?: session.pickupLabel)
-                AddressLine("Drop-off", session.dropoff?.displayName ?: session.dropoffLabel)
+                AddressLine("Pickup", session.pickupLabel)
+                AddressLine("Drop-off", session.dropoffLabel)
 
                 DistanceRow("Pickup", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
                 DistanceRow("Ride", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))
@@ -211,9 +207,6 @@ fun OverlayUi(
                     )
                 }
 
-                if (session.isCalculating) {
-                    Text("Calculating…", color = MutedText, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-                }
                 session.message?.let { messageText ->
                     Text(messageText, color = MutedText, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }

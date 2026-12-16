@@ -1,20 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Update check / remote config (GitHub) only. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- In-app update: install the APK downloaded from GitHub Releases.
          The rider still confirms every install in the system installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-
-    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <application
         android:name=".RideDistanceApp"
@@ -38,36 +33,15 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".capture.CaptureReviewActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
-            android:excludeFromRecents="true"
-            android:label="Confirm locations"
-            android:taskAffinity=""
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".capture.CaptureConsentActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
-            android:excludeFromRecents="true"
-            android:launchMode="singleTop"
-            android:taskAffinity=""
-            android:theme="@style/Theme.RideDistance.Transparent" />
-
         <service
             android:name=".overlay.OverlayService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection|location|specialUse"
+            android:foregroundServiceType="specialUse"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
             android:stopWithTask="false">
-            <!-- Idle state only: the floating overlay bubble. The
-                 mediaProjection type is claimed solely while a consented
-                 one-shot screen capture is in progress. -->
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-visible floating overlay button shown over other apps so the rider can request a one-shot screen read and see the calculated road distance. No other foreground service type covers an idle overlay." />
+                android:value="User-visible floating overlay button shown over other apps so the rider can see the pickup distance, ride distance, total and fare read from the inDrive offer screen. No other foreground service type covers an idle overlay." />
         </service>
 
         <!-- Serves the downloaded update APK to the system installer. -->

@@ -11,35 +11,25 @@ import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
-import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.ridedistance.app.MainActivity
 import com.ridedistance.app.R
-import com.ridedistance.app.capture.CaptureConsentActivity
-import com.ridedistance.app.capture.OCRManager
-import com.ridedistance.app.capture.ScreenCaptureManager
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
 import com.ridedistance.app.data.SettingsRepository
 import com.ridedistance.app.data.model.DistanceFormat
-import com.ridedistance.app.routing.CalculationCoordinator
-import com.ridedistance.app.utils.ErrorMessages
-import com.ridedistance.app.utils.PermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -47,18 +37,9 @@ class OverlayService : Service() {
     companion object {
         const val ACTION_START = "com.ridedistance.app.overlay.START"
         const val ACTION_STOP = "com.ridedistance.app.overlay.STOP"
-        const val ACTION_CAPTURE = "com.ridedistance.app.overlay.CAPTURE"
-        const val ACTION_REQUEST_CAPTURE = "com.ridedistance.app.overlay.REQUEST_CAPTURE"
-        const val ACTION_CALCULATE = "com.ridedistance.app.overlay.CALCULATE"
-        const val ACTION_MANUAL = "com.ridedistance.app.overlay.MANUAL"
-        const val ACTION_MAP = "com.ridedistance.app.overlay.MAP"
-        const val EXTRA_RESULT_CODE = "result_code"
-        const val EXTRA_CAPTURE_DATA = "capture_data"
 
         private const val OVERLAY_CHANNEL = "overlay_channel"
-        private const val CAPTURE_CHANNEL = "capture_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val CAPTURE_NOTIFICATION_ID = 1002
         private const val PREFS_POSITION = "overlay_position"
 
         fun start(context: Context) {
@@ -70,17 +51,10 @@ class OverlayService : Service() {
             context.stopService(Intent(context, OverlayService::class.java))
         }
 
-        fun deliverCapture(context: Context, resultCode: Int, data: Intent) {
-            val intent = Intent(context, OverlayService::class.java).setAction(ACTION_CAPTURE)
-                .putExtra(EXTRA_RESULT_CODE, resultCode)
-                .putExtra(EXTRA_CAPTURE_DATA, data)
-            ContextCompat.startForegroundService(context, intent)
-        }
 
     }
 
     private lateinit var windowManager: WindowManager
-    private lateinit var captureManager: ScreenCaptureManager
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val expanded = mutableStateOf(false)
     private var overlayView: OverlayViewHost? = null
@@ -91,14 +65,11 @@ class OverlayService : Service() {
     // via per-event toInt() on params) keeps sub-pixel motion.
     private var overlayX = 24f
     private var overlayY = 180f
-    private var captureInProgress = false
-    private var consentCheckInProgress = false
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
         windowManager = getSystemService(WindowManager::class.java)
-        captureManager = ScreenCaptureManager(applicationContext)
         if (!startAsForeground()) {
             stopSelf()
             return
@@ -124,51 +95,11 @@ class OverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: ACTION_START
-        when (action) {
+        when (intent?.action ?: ACTION_START) {
             ACTION_STOP -> {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_CAPTURE -> {
-                if (captureInProgress) {
-                    OverlayStatusRepository.setMessage("A screen read is already in progress. Please wait.")
-                    return START_NOT_STICKY
-                }
-                val command = intent ?: return START_NOT_STICKY
-                val resultCode = command.getIntExtra(EXTRA_RESULT_CODE, -1)
-                @Suppress("DEPRECATION")
-                val data = command.getParcelableExtra<Intent>(EXTRA_CAPTURE_DATA)
-                if (resultCode == -1 || data == null) {
-                    requestCaptureConsent()
-                } else {
-                    try {
-                        // Android 14 requires the mediaProjection foreground type
-                        // to be active before getMediaProjection() is called.
-                        upgradeForegroundType(includeProjection = true)
-                        captureManager.setProjection(resultCode, data)
-                        OverlayStatusRepository.setCaptureAuthorized(true)
-                        processCapture()
-                    } catch (e: Exception) {
-                        // Android 14 throws ForegroundServiceTypeNotAllowedException
-                        // (an IllegalStateException), not just SecurityException,
-                        // when the mediaProjection type is not currently allowed.
-                        OverlayStatusRepository.setCaptureAuthorized(false)
-                        try {
-                            upgradeForegroundType(includeProjection = false)
-                        } catch (_: Exception) {
-                            // Keep the current foreground type if Android refuses.
-                        }
-                        RideSessionRepository.setError(
-                            "Android blocked screen capture because the foreground service type was invalid. " +
-                                "Restart the overlay and try again."
-                        )
-                    }
-                }
-            }
-            ACTION_REQUEST_CAPTURE -> requestCaptureConsent()
-            ACTION_CALCULATE -> CalculationCoordinator.calculate(this)
-            ACTION_MANUAL, ACTION_MAP -> openApp("map")
             else -> {
                 // ACTION_START (and any restart): if the bubble is missing
                 // (e.g. an earlier addView failed), try to show it again
@@ -197,7 +128,6 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         releaseOverlay()
-        captureManager.release()
         OverlayStatusRepository.setRunning(false)
         serviceScope.cancel()
         super.onDestroy()
@@ -211,77 +141,37 @@ class OverlayService : Service() {
             getString(R.string.overlay_channel_name),
             NotificationManager.IMPORTANCE_LOW
         ).apply { description = getString(R.string.overlay_channel_description) }
-        val capture = NotificationChannel(
-            CAPTURE_CHANNEL,
-            getString(R.string.capture_channel_name),
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply { description = getString(R.string.capture_channel_description) }
         manager.createNotificationChannel(overlay)
-        manager.createNotificationChannel(capture)
     }
 
     private fun overlayNotification(): Notification = NotificationCompat.Builder(this, OVERLAY_CHANNEL)
         .setSmallIcon(R.drawable.ic_stat_notify)
         .setContentTitle(getString(R.string.overlay_notification_title))
         .setContentText(getString(R.string.overlay_notification_text))
-        .setContentIntent(appPendingIntent("home"))
+        .setContentIntent(appPendingIntent())
         .setOngoing(true)
         .setCategory(Notification.CATEGORY_SERVICE)
         .build()
 
     private fun startAsForeground(): Boolean {
         return try {
-            upgradeForegroundType(includeProjection = false)
+            // Idle floating overlay: specialUse is the only type that
+            // covers it. Passing type 0 on Android 14+ would claim every
+            // manifest type, so always pass the explicit type there.
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, overlayNotification(), type)
             true
         } catch (e: Exception) {
-            try {
-                // Fall back to the idle specialUse type only. Passing type 0
-                // would claim every manifest type, including mediaProjection
-                // before any consent exists.
-                ServiceCompat.startForeground(
-                    this, NOTIFICATION_ID, overlayNotification(), idleForegroundType()
-                )
-                true
-            } catch (fallback: Exception) {
-                OverlayStatusRepository.setMessage(
-                    "Foreground service could not start. Check notification permission and battery settings."
-                )
-                false
-            }
+            OverlayStatusRepository.setMessage(
+                "Foreground service could not start. Check notification permission and battery settings."
+            )
+            false
         }
     }
-
-    /**
-     * The mediaProjection type is claimed only between the rider granting
-     * one-shot consent and the projection being released after capture.
-     * The idle overlay runs as location (when permitted) or specialUse;
-     * it must never claim mediaProjection before consent exists.
-     */
-    private fun upgradeForegroundType(includeProjection: Boolean) {
-        ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, overlayNotification(), foregroundType(includeProjection)
-        )
-    }
-
-    private fun foregroundType(includeProjection: Boolean): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return 0
-        val hasLocation = PermissionHelper.hasLocationPermission(this)
-        return when {
-            includeProjection && hasLocation ->
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            includeProjection -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            hasLocation -> ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        }
-    }
-
-    private fun idleForegroundType(): Int =
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            0
-        } else {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        }
 
     private fun addOverlayView() {
         if (overlayView != null) return
@@ -414,187 +304,11 @@ class OverlayService : Service() {
                 refreshOverlayLayout()
             }
             OverlayAction.CLOSE -> stopSelf()
-            OverlayAction.CAPTURE -> {
-                when {
-                    captureInProgress ->
-                        OverlayStatusRepository.setMessage("A screen read is already in progress. Please wait.")
-                    !captureManager.isAuthorized -> requestCaptureConsent()
-                    else -> processCapture()
-                }
-            }
-            OverlayAction.CALCULATE -> CalculationCoordinator.calculate(this)
-            OverlayAction.MANUAL, OverlayAction.MAP -> openApp("map")
         }
     }
 
-    private fun processCapture() {
-        if (captureInProgress) {
-            OverlayStatusRepository.setMessage("A screen read is already in progress. Please wait.")
-            return
-        }
-        captureInProgress = true
-        serviceScope.launch {
-            val overlay = overlayView
-            try {
-                if (!SettingsRepository.isOcrEnabled()) {
-                    captureManager.release()
-                    OverlayStatusRepository.setCaptureAuthorized(false)
-                    try {
-                        upgradeForegroundType(includeProjection = false)
-                    } catch (_: Exception) {
-                        // Keep the current foreground type if Android refuses a downgrade.
-                    }
-                    RideSessionRepository.setError(ErrorMessages.OCR_DISABLED)
-                    return@launch
-                }
-                RideSessionRepository.update { copy(message = "Reading this screen on your device…", error = null) }
-                // Do not let our own panel cover the pickup/drop-off text that
-                // we are about to read.
-                overlay?.visibility = View.GONE
-                delay(180L)
-                val bitmap = captureManager.captureOnce()
-                // Android 14 allows exactly one virtual display per consent.
-                // Release the projection immediately after the bitmap is read.
-                captureManager.release()
-                OverlayStatusRepository.setCaptureAuthorized(false)
-                try {
-                    upgradeForegroundType(includeProjection = false)
-                } catch (_: Exception) {
-                    // Keep the current foreground type if Android refuses a downgrade.
-                }
-                if (bitmap == null) {
-                    RideSessionRepository.setError(ErrorMessages.OCR_FAILED)
-                    return@launch
-                }
-                try {
-                    // OCRManager takes ownership of the bitmap: it recycles
-                    // it (and closes the recognizer) from the ML Kit task's
-                    // completion listener, not here. Recycling in a finally
-                    // block would race a still-running ML Kit task when this
-                    // coroutine is cancelled (e.g. service destroyed), which
-                    // is a use-after-recycle crash inside ML Kit.
-                    val result = OCRManager.recognize(bitmap)
-                    RideSessionRepository.setOcr(result)
-                    RideSessionRepository.setMessage(result.confidenceNote)
-                    openCaptureReview()
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    RideSessionRepository.setError(ErrorMessages.OCR_FAILED + " " + (e.message ?: ""))
-                }
-            } finally {
-                overlay?.visibility = View.VISIBLE
-                captureInProgress = false
-            }
-        }
-    }
-
-    private fun requestCaptureConsent() {
-        // Check OCR is enabled BEFORE asking for one-shot screen-capture
-        // consent, so a disabled setting never burns the rider's consent
-        // (Android 14 allows exactly one virtual display per consent).
-        // isOcrEnabled() is a Flow read, hence the coroutine; the actual
-        // consent request runs only after the check passes.
-        if (consentCheckInProgress) return
-        consentCheckInProgress = true
-        serviceScope.launch {
-            try {
-                if (!SettingsRepository.isOcrEnabled()) {
-                    OverlayStatusRepository.setMessage(ErrorMessages.OCR_DISABLED)
-                    RideSessionRepository.setError(ErrorMessages.OCR_DISABLED)
-                    expanded.value = true
-                    refreshOverlayLayout()
-                    return@launch
-                }
-                showCaptureConsent()
-            } finally {
-                consentCheckInProgress = false
-            }
-        }
-    }
-
-    private fun showCaptureConsent() {
-        val intent = Intent(this, CaptureConsentActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-        val pendingIntent = PendingIntent.getActivity(this, 2, intent, flags)
-        val notification = NotificationCompat.Builder(this, CAPTURE_CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_notify)
-            .setContentTitle(getString(R.string.capture_notification_title))
-            .setContentText(getString(R.string.capture_notification_text))
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build()
-
-        if (PermissionHelper.hasNotificationPermission(this)) {
-            try {
-                NotificationManagerCompat.from(this).notify(CAPTURE_NOTIFICATION_ID, notification)
-                OverlayStatusRepository.setMessage("Tap the notification to authorize a one-time screen capture.")
-                return
-            } catch (_: SecurityException) {
-                // Fall through to the direct consent screen.
-            }
-        }
-        try {
-            startActivity(intent)
-            OverlayStatusRepository.setMessage("Authorize the one-time screen capture in the dialog.")
-        } catch (_: Exception) {
-            OverlayStatusRepository.setMessage(
-                "Allow notifications or display-over-other-apps to authorize screen capture."
-            )
-        }
-    }
-
-    private fun openCaptureReview() {
-        val intent = Intent(this, com.ridedistance.app.capture.CaptureReviewActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        try {
-            startActivity(intent)
-        } catch (_: Exception) {
-            notifyCaptureReview(intent)
-        }
-    }
-
-    private fun notifyCaptureReview(intent: Intent) {
-        if (!PermissionHelper.hasNotificationPermission(this)) {
-            OverlayStatusRepository.setMessage("Screen read finished. Open RideDistance to confirm locations.")
-            return
-        }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-        val pendingIntent = PendingIntent.getActivity(this, 4, intent, flags)
-        val notification = NotificationCompat.Builder(this, CAPTURE_CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_notify)
-            .setContentTitle("Screen read ready")
-            .setContentText("Tap to confirm pickup and drop-off.")
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build()
-        try {
-            NotificationManagerCompat.from(this).notify(CAPTURE_NOTIFICATION_ID + 1, notification)
-        } catch (_: SecurityException) {
-            OverlayStatusRepository.setMessage("Screen read finished. Open RideDistance to confirm locations.")
-        }
-    }
-
-    private fun openApp(route: String) {
+    private fun appPendingIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_ROUTE, route)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        try {
-            startActivity(intent)
-        } catch (_: Exception) {
-            OverlayStatusRepository.setMessage("Open RideDistance from your launcher to use this feature.")
-        }
-    }
-
-    private fun appPendingIntent(route: String): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            putExtra(EXTRA_ROUTE_FOR_NOTIFICATION, route)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
@@ -617,4 +331,3 @@ class OverlayService : Service() {
     }
 }
 
-private const val EXTRA_ROUTE_FOR_NOTIFICATION = "route"

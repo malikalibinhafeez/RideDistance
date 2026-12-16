@@ -2,7 +2,6 @@ package com.ridedistance.app.autodetect
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -10,57 +9,9 @@ import org.junit.Test
  * 2026-12-15): pickup "Main Blvd Gulberg Liberty Chowk 78d
  * (Gulberg III, Block D1)", drop-off "Chaudhary Muhammad Yousaf Rd
  * 187 A (Gulberg III, Block A 2)", fare PKR80, map bubbles "558 m"
- * (pickup) and "8 min / 2,6 km" (ride). Nominatim returns nothing for
- * either full address; "Main Boulevard Gulberg Liberty Chowk"
- * resolves, and the drop-off road is not in OSM under that name.
+ * (pickup) and "8 min / 2,6 km" (ride).
  */
 class AutoDetectTextTest {
-
-    // ---- AddressQueryVariants ----
-
-    @Test
-    fun pickupVariantsReachTheResolvableQuery() {
-        val variants = AddressQueryVariants.generate(
-            "Main Blvd Gulberg Liberty Chowk 78d (Gulberg III, Block D1)"
-        )
-        assertEquals(
-            "Main Blvd Gulberg Liberty Chowk 78d (Gulberg III, Block D1)",
-            variants.first()
-        )
-        assertTrue(
-            "expected cleaned variant in $variants",
-            variants.contains("Main Boulevard Gulberg Liberty Chowk")
-        )
-        assertTrue(variants.size <= 5)
-    }
-
-    @Test
-    fun dropoffVariantsExpandRoadAndDropHouseNumber() {
-        val variants = AddressQueryVariants.generate(
-            "Chaudhary Muhammad Yousaf Rd 187 A (Gulberg III, Block A 2)"
-        )
-        assertTrue(
-            "expected cleaned variant in $variants",
-            variants.contains("Chaudhary Muhammad Yousaf Road")
-        )
-        // Block-only parenthetical must never be queried on its own:
-        // it matches random shops in the area.
-        assertTrue(variants.none { it.contains("Block") && !it.contains("Chaudhary") })
-        assertTrue(variants.size <= 5)
-    }
-
-    @Test
-    fun variantsAreDedupedAndShortenProgressively() {
-        val variants = AddressQueryVariants.generate("Liberty Market Gulberg Lahore")
-        assertEquals(variants.distinctBy { it.lowercase() }.size, variants.size)
-        assertTrue(variants.contains("Liberty Market Gulberg"))
-        assertTrue(variants.none { it.split(" ").size < 3 && it != variants.first() })
-    }
-
-    @Test
-    fun blankAddressHasNoVariants() {
-        assertTrue(AddressQueryVariants.generate("   ").isEmpty())
-    }
 
     // ---- ScreenDistanceParser ----
 

@@ -7,7 +7,6 @@ import android.graphics.Rect
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import com.ridedistance.app.capture.OCRManager
 import com.ridedistance.app.data.OverlayStatusRepository
 import com.ridedistance.app.data.RideSessionRepository
 import kotlinx.coroutines.CoroutineScope
@@ -26,11 +25,11 @@ import java.util.Locale
  * ride distance ("2,6 km") and fare ("Accept for PKR80") — and pop
  * the overlay panel open with Pickup / Ride / Total / Fare / Rs-per-km.
  *
- * No geocoding, no routing, no GPS, no network, no screenshot/OCR:
+ * No geocoding, no routing, no GPS, no network, no screenshot:
  * the panel fills instantly from screen text alone. (An earlier
  * version geocoded the addresses first; real inDrive addresses often
  * are not in OpenStreetMap, so that was slow and frequently showed
- * nothing. Manual Capture/Map flows still geocode, from Home.)
+ * nothing, so those flows were removed entirely.)
  *
  * Privacy / scope, deliberately narrow:
  * - The accessibility config restricts events to the inDrive package
@@ -38,7 +37,7 @@ import java.util.Locale
  * - It only acts while the floating overlay is running (the rider
  *   started it for this shift). Overlay stopped = nothing is read.
  * - Nothing read here is logged, stored or sent anywhere; the result
- *   lives in the in-memory ride session like every other calculation.
+ *   lives only in the in-memory ride session.
  * - It never taps, accepts, rejects or otherwise interacts with inDrive.
  */
 class RideAutoDetectService : AccessibilityService() {
@@ -60,7 +59,6 @@ class RideAutoDetectService : AccessibilityService() {
         if (pkg != INDRIVE_PACKAGE) return
         // Only while the rider has the overlay running; see class doc.
         if (!OverlayStatusRepository.isRunning.value) return
-        if (RideSessionRepository.session.value.demoMode) return
 
         // Debounce: wait for the window to settle (offer screens animate
         // in and update in bursts) before reading the node tree once.
@@ -93,7 +91,7 @@ class RideAutoDetectService : AccessibilityService() {
         // Everything comes from the screen text, synchronously: no
         // network, GPS or geocoding between the offer appearing and
         // the panel showing numbers.
-        val parsed = OCRManager.parseLines(lines)
+        val parsed = RideTextParser.parseLines(lines)
         val pickupText = parsed.pickupGuess
         val dropoffText = parsed.dropoffGuess
         val screen = ScreenDistanceParser.parse(lines)
@@ -133,8 +131,6 @@ class RideAutoDetectService : AccessibilityService() {
         // screen update the key changes and the panel refreshes.
         val complete = screen.pickupMeters != null && screen.rideMeters != null
         RideSessionRepository.setAutoDetected(
-            pickup = null,
-            dropoff = null,
             pickupLabel = pickupText,
             dropoffLabel = dropoffText,
             pickupMeters = screen.pickupMeters,
