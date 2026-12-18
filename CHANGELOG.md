@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Simple Rs/km display (v1.2.2): bubble badge and panel no longer
+  change colour (green/yellow/red) by rate; the number is always
+  shown in plain RankHive yellow.
+
 ### Added
 
 - Anonymous install/active counting (v1.2.1): first-open and

@@ -49,8 +49,6 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ridedistance.app.R
 import com.ridedistance.app.autodetect.BubbleBadge
 import com.ridedistance.app.autodetect.FareParser
-import com.ridedistance.app.autodetect.RsKmCue
-import com.ridedistance.app.autodetect.RsKmCueClassifier
 import com.ridedistance.app.data.RideSession
 import com.ridedistance.app.data.model.DistanceFormat
 import com.ridedistance.app.ui.RankHiveYellow
@@ -384,10 +382,9 @@ private fun Modifier.dragAndTap(
     }
 }
 
-/** Subtle Rs/km colour cue, shared by bubble badge and panel row. */
-private fun rsKmColor(perKm: Double?): Color =
-    when (RsKmCueClassifier.classify(perKm)) {
-        RsKmCue.GOOD -> Color(0xFF8FE388)
-        RsKmCue.NEUTRAL -> RankHiveYellow
-        RsKmCue.LOW -> Color(0xFFFF8A80)
-    }
+/**
+ * Rs/km is always shown in plain RankHive yellow (Malik asked for a
+ * simple display with no good/bad colour cue, 2026-12-18).
+ */
+private fun rsKmColor(@Suppress("UNUSED_PARAMETER") perKm: Double?): Color =
+    RankHiveYellow
