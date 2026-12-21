@@ -169,6 +169,19 @@ fun OverlayUi(
                         modifier = Modifier.size((bubbleSizeDp * 0.55f).dp)
                     )
                 }
+                if (session.preferredAreaMatch != null) {
+                    Text(
+                        "\u2605 Apna Area",
+                        color = AppBackground,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .background(RankHiveYellow, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
                 if (badge != null) {
                     Text(
                         badge,
@@ -226,6 +239,17 @@ fun OverlayUi(
                 // numbers big, addresses small, no action buttons.
                 AddressLine("Pickup", session.pickupLabel)
                 AddressLine("Drop-off", session.dropoffLabel)
+                session.preferredAreaMatch?.let { area ->
+                    Text(
+                        "\u2605 Apna Area: $area",
+                        color = RankHiveYellow,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
 
                 DistanceRow("Pickup", FormatUtils.formatDistance(session.pickupDistanceMeters, format))
                 DistanceRow("Ride", FormatUtils.formatDistance(session.dropoffDistanceMeters, format))

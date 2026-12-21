@@ -95,6 +95,7 @@ class RideAutoDetectService : AccessibilityService() {
     private var ocrFailureCount = 0
     private var staleClearJob: Job? = null
     private var panelAutoOpen = false
+    private var preferredAreas: List<String> = emptyList()
     // Previous offer's numbers, for the stale-value guard in merge.
     private var previousRideMeters: Double? = null
     private var previousPickupMeters: Double? = null
@@ -120,6 +121,9 @@ class RideAutoDetectService : AccessibilityService() {
         OcrModuleInstaller.requestInstall(this)
         scope.launch {
             SettingsRepository.panelAutoOpen().collect { panelAutoOpen = it }
+        }
+        scope.launch {
+            SettingsRepository.preferredAreas().collect { preferredAreas = it }
         }
     }
 
@@ -351,13 +355,19 @@ class RideAutoDetectService : AccessibilityService() {
         if (!OverlayStatusRepository.isRunning.value) return
         // Show whatever was found. A missing leg stays blank with a
         // short note rather than a guessed number.
-        val complete = screen.pickupMeters != null && screen.rideMeters != null
+        // OCR decimal guard: "7,1 km" read as "71 km" must never
+        // reach the panel (device case 2026-12-21).
+        val rideMeters = RideDistanceGuard.sanitizeRideMeters(
+            screen.pickupMeters, screen.rideMeters, fare
+        )
+        val complete = screen.pickupMeters != null && rideMeters != null
         RideSessionRepository.setAutoDetected(
             pickupLabel = pickupText,
             dropoffLabel = dropoffText,
             pickupMeters = screen.pickupMeters,
-            dropoffMeters = screen.rideMeters,
+            dropoffMeters = rideMeters,
             farePkr = fare,
+            preferredAreaMatch = PreferredAreas.match(dropoffText, preferredAreas),
             message = if (complete) {
                 "From inDrive screen."
             } else {
@@ -370,14 +380,14 @@ class RideAutoDetectService : AccessibilityService() {
         // enable "Panel auto-open" in Settings get the old behaviour.
         if (panelAutoOpen) OverlayStatusRepository.requestExpand()
         screen.pickupMeters?.let { previousPickupMeters = it }
-        screen.rideMeters?.let { previousRideMeters = it }
-        if (screen.rideMeters != null) {
+        rideMeters?.let { previousRideMeters = it }
+        if (rideMeters != null) {
             DetectDiagnostics.update {
                 it.copy(
                     stage = "Ride read from screen text",
                     farePkr = fare,
                     pickupMeters = screen.pickupMeters,
-                    rideMeters = screen.rideMeters,
+                    rideMeters = rideMeters,
                     rideSource = "text"
                 )
             }

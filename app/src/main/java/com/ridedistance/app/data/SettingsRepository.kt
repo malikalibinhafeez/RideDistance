@@ -37,6 +37,7 @@ object SettingsRepository {
     private val KEY_OVERLAY_ALPHA = floatPreferencesKey("overlay_alpha")
     private val KEY_BUBBLE_SIZE = floatPreferencesKey("bubble_size_dp")
     private val KEY_PANEL_AUTO_OPEN = booleanPreferencesKey("panel_auto_open")
+    private val KEY_PREFERRED_AREAS = stringPreferencesKey("preferred_areas")
     private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     private val KEY_CACHED_REMOTE_CONFIG = stringPreferencesKey("cached_remote_config")
     private val KEY_DISMISSED_ANNOUNCEMENT = stringPreferencesKey("dismissed_announcement")
@@ -97,6 +98,24 @@ object SettingsRepository {
 
     suspend fun setPanelAutoOpen(value: Boolean) = edit { prefs ->
         prefs[KEY_PANEL_AUTO_OPEN] = value
+    }
+
+    /**
+     * Rider's preferred area names ("Apna Area"), one per line in
+     * storage, order preserved. Unlimited; matching is done by
+     * PreferredAreas against the drop-off address text.
+     */
+    fun preferredAreas(): Flow<List<String>> = preferences().map { prefs ->
+        prefs[KEY_PREFERRED_AREAS]
+            ?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?: emptyList()
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun setPreferredAreas(areas: List<String>) = edit { prefs ->
+        prefs[KEY_PREFERRED_AREAS] = areas
+            .map { it.trim().replace("\n", " ") }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
     }
 
     suspend fun setBubbleSizeDp(value: Float) = edit { prefs ->

@@ -17,6 +17,8 @@ data class RideSession(
     val totalDistanceMeters: Double? = null,
     /** Fare in whole rupees as read from the inDrive offer screen. */
     val farePkr: Int? = null,
+    /** Saved preferred area matched in the drop-off, if any. */
+    val preferredAreaMatch: String? = null,
     val message: String? = null,
     val error: String? = null
 )
@@ -36,6 +38,7 @@ object RideSessionRepository {
         pickupMeters: Double?,
         dropoffMeters: Double?,
         farePkr: Int? = null,
+        preferredAreaMatch: String? = null,
         message: String
     ) {
         _session.value = RideSession(
@@ -49,6 +52,7 @@ object RideSessionRepository {
                 null
             },
             farePkr = farePkr,
+            preferredAreaMatch = preferredAreaMatch,
             message = message
         )
     }
