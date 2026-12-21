@@ -14,7 +14,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -24,7 +26,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +51,9 @@ fun SettingsScreen(onBack: () -> Unit) {
         .collectAsStateWithLifecycle(SettingsRepository.DEFAULT_BUBBLE_SIZE_DP)
     val panelAutoOpen by remember { SettingsRepository.panelAutoOpen() }
         .collectAsStateWithLifecycle(false)
+    val preferredAreas by remember { SettingsRepository.preferredAreas() }
+        .collectAsStateWithLifecycle(emptyList())
+    var newArea by remember { mutableStateOf("") }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -129,6 +136,64 @@ fun SettingsScreen(onBack: () -> Unit) {
                     valueRange = SettingsRepository.MIN_BUBBLE_SIZE_DP..
                         SettingsRepository.MAX_BUBBLE_SIZE_DP
                 )
+            }
+
+            SettingsCard(title = "Preferred areas (Apna Area)") {
+                Text(
+                    "Add area names you want rides towards, e.g. Johar Town. " +
+                        "When a ride's drop-off is in one of these areas, the " +
+                        "bubble and panel show \u2605 Apna Area. Add as many as you like.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedText
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = newArea,
+                        onValueChange = { newArea = it },
+                        label = { Text("Area name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        val area = newArea.trim()
+                        if (area.isNotEmpty()) {
+                            scope.launch {
+                                SettingsRepository.setPreferredAreas(
+                                    com.ridedistance.app.autodetect.PreferredAreas
+                                        .sanitize(preferredAreas + area)
+                                )
+                            }
+                            newArea = ""
+                        }
+                    }) { Text("Add") }
+                }
+                preferredAreas.forEach { area ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("\u2605 $area", fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = {
+                            scope.launch {
+                                SettingsRepository.setPreferredAreas(
+                                    preferredAreas - area
+                                )
+                            }
+                        }) { Text("Remove") }
+                    }
+                }
+                if (preferredAreas.isEmpty()) {
+                    Text(
+                        "No areas added yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedText
+                    )
+                }
             }
 
             SettingsCard(title = "About") {

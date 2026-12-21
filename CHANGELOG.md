@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Preferred areas ("Apna Area"): Settings list of area names
+  (unlimited). When a ride's drop-off address contains a saved
+  area, the bubble and panel show a star "Apna Area" marker.
+  Text matching only; never taps or accepts a ride.
+
+### Fixed
+
+- OCR decimal guard: a ride bubble reading "7,1 km" misread as
+  "71 km" (Rs/km 1.9 on device) is corrected to 7.1 km when the
+  fare makes the long value implausible, or blanked rather than
+  shown wrong.
+
 ### Changed
 
 - Simple Rs/km display (v1.2.2): bubble badge and panel no longer
