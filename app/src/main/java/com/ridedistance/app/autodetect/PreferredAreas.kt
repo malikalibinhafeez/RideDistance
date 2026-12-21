@@ -24,7 +24,7 @@ object PreferredAreas {
     /** Clean a user-entered list: trim, drop blanks, dedupe. */
     fun sanitize(areas: List<String>): List<String> {
         val seen = mutableSetOf<String>()
-        return areas.map { it.trim() }
+        return areas.map { it.trim().replace(Regex("\\s+"), " ") }
             .filter { it.isNotEmpty() }
             .filter { seen.add(normalize(it)) }
     }

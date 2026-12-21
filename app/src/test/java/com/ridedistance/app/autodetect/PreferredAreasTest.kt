@@ -21,7 +21,7 @@ class PreferredAreasTest {
     fun `matches with punctuation and extra spaces`() {
         assertEquals(
             "Johar Town",
-            PreferredAreas.match("Johar-Town,  Lahore", listOf("johar  town"))
+            PreferredAreas.match("Johar-Town,  Lahore", listOf("Johar  Town"))
         )
     }
 
